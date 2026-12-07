@@ -11,7 +11,7 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
 | 계획·판단·질문·diff/시험 로그 검토·체크리스트·커밋 | Claude 메인 (Opus) | 사용자 질의응답 및 최종 승인 |
 | 확정 명세 구현·시험 수정·조사(`/offload`)·이미지 | agy | Orca: `worker-start --agent antigravity`, 밖: `stage-runner`(Sonnet) 경유 `run-agy.sh` |
 | 브라우저 확인 (앱 서버 실행·재실행 포함) | 구현과 별도의 agy 작업자 | 화면 변경 계획 마지막 구현 커밋 후 1회 기본 실행(Playwright 일괄) |
-| 병합 직전 교차 리뷰·의견 요청 | Grok (읽기 전용) | 의견 요청은 agy·Grok 병렬 실행 후 종합 |
+| 병합 직전 교차 리뷰·의견 요청 | Grok (읽기 전용) | 교차 리뷰는 `main` 병합 직전+위험 경로만(`grok-review.sh`); 의견 요청은 agy 기본·지목 시만 Grok 병렬 |
 | 비제품 다단계 작업 (문서·리뷰·스크립트·설정·agy 대기) | Claude 백그라운드 서브에이전트 (Sonnet) | 메인 대화 유지; 모든 agy 한도 소진 시 코드 작업도 담당 |
 
 - **세션 원칙**: 메인 세션 맥락에 대량 코드·빌드 로그·웹 문서·이미지를 넣지 않음. 긴 대화는 160k 자동 요약(`autoCompactWindow`), 기능 전환 시 `/clear`.
@@ -38,7 +38,8 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
 | `~/agent/AGENTS.md` | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, `~/.grok/AGENTS.md` | Claude Code·agy·Grok(설치 시)에 동일 규칙 적용 |
 | `skills/<분류>/<이름>/` | `~/.claude/skills/<이름>` | 도구별 평평한 구조로 링크 (`.claude-only` 제외 시 `~/.gemini/config/skills/<이름>`에도 연결) |
 | `agents/*.md` | `~/.claude/agents/*.md` | Claude 서브에이전트 정의 (`stage-runner.md`) |
-| `lib/` | `~/agent/lib` | 스킬 공용 스크립트 (`run-agy.sh`, `run-logged.sh`, `agy-denied.py` 등) |
+| `lib/` | `~/agent/lib` | 스킬 공용 스크립트 (`run-agy.sh`, `run-logged.sh`, `agy-denied.py`, `grok-review.sh` 등) |
+| `lib/grok-review.sh` | `~/agent/lib/grok-review.sh` | Grok 읽기 전용 교차 리뷰 래퍼 (diff 필터·위험 경로 축소·Read 전용·최대 4턴) |
 | `extras/statusline.sh` | `~/.claude/statusline.sh` | 구독·맥락·할당량·Grok 주간 사용률 표시 상태줄 (jq 필요, Grok 사용량은 `grok usage --json` 지원 시 표시) |
 | `extras/terminal-status.sh` | `~/.claude/hooks/terminal-status.sh` | 작업 종료·오류·알림 터미널 효과음/OS 알림 |
 | `settings/` | `~/.claude/settings.json`, `~/.gemini/.../settings.json` | 공용 설정을 기기 설정에 병합 (기존 값 유지) |
@@ -75,7 +76,7 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
     │       (브라우저 전용 항목 한정, 세부 규칙은 delegation.md; 화면 변경 없으면 생략, 그 외 항목은 사용자 수동 확인 표 제공)
     │
     ▼
-[병합 전 검토] 메인/서브에이전트: /code-review low(보안·인증 등 변경 시 /security-review 병행) + Grok 읽기 전용 교차 리뷰(시범)
+[병합 전 검토] 메인/서브에이전트: /code-review low(보안·인증 등 변경 시 /security-review 병행); main 병합 직전+위험 경로 변경 시만 grok-review.sh 교차 리뷰 추가
     │
     ▼
 [브랜치 병합] 검토 보고 확인 후 feature 브랜치를 대상 브랜치(develop 등)에 병합
@@ -205,7 +206,8 @@ agy도 같은 `SKILL.md` 형식을 읽음(전역 `~/.gemini/config/skills/<이�
 - 방침: 위임 계열 스킬은 agy용으로 따로 만들지 않음. `SKILL.md` 안 환경별 분기나 래퍼의 agy 내부 감지는 맥락 증가·세션 충돌 위험으로 채택하지 않음.
 - 미확인: 비대화 모드(`agy -p`)에서 내장 서브에이전트 안정성, Windows Junction 링크 스킬 인식 여부.
 - Orca 작업자 안전 제한: Orca가 띄우는 agy·Grok은 `--settings`가 없어 전역 설정이 적용됨. `install.sh` 5-1절이 `lib/safety-deny.txt`(git 상태 변경·`rm -rf`·`sudo`·DB·ssh 계열 명령 접두사 단일 원본)를 agy 전역 `settings.json`(`command(...)`, `.env` 명령 regex, `~/dev` 아래 `.env` 파일 `read_file`), agy 공용 `~/.gemini/config/config.json`(`userSettings.globalPermissionGrants.deny`), Grok `~/.grok/config.toml [permission] deny`(`Bash(<접두사>*)`, `Read(**/.env)`, `Read(**/.env.*)`)에 병합함(멱등, `--dry-run` 지원). Orca agy 채팅(ACP)은 CLI `settings.json`이 아니라 `~/.gemini/config/config.json`의 `globalPermissionGrants.deny`를 따르므로 `install.sh` 5-1절이 두 곳 모두에 병합함. `run-agy.sh`도 같은 파일을 읽어 `--settings`에 넣으므로 stage-runner 경로와 Orca 경로의 제한이 같음. 새 `~/dev` 프로젝트의 `.env`는 `install.sh` 재실행으로 반영.
-- Orca 위임 강제(`extras/orca-guard.sh`): PreToolUse 훅으로 Orca 세션(`ORCA_TERMINAL_HANDLE`·`ORCA_CLI_COMMAND`) 안의 `stage-runner`·`agy`/`grok -p`·`run-agy.sh`·`run-logged.sh` 직접 실행을 차단하고 `/orchestration` 스킬의 `worker-start` 사용을 강제함. 의견 요청은 Orca 안에서는 `antigravity`·`grok` 읽기 전용 작업자를 병렬 시작해 `worker_done` 보고를 취합하고, Orca 밖에서는 `agy -p`·`grok -p`를 직접 실행함.
+- Orca 위임 강제(`extras/orca-guard.sh`): PreToolUse 훅으로 Orca 세션(`ORCA_TERMINAL_HANDLE`·`ORCA_CLI_COMMAND`) 안의 `stage-runner`·`agy`/`grok -p`·`run-agy.sh`·`run-logged.sh` 직접 실행을 차단하고 `/orchestration` 스킬의 `worker-start` 사용을 강제함. 의견 요청은 agy 기본이며 사용자가 Grok을 지목할 때만 Grok 읽기 전용 작업자를 병렬 추가함(Orca 밖에서는 `agy -p`·`grok -p`).
+- Grok 교차 리뷰 사용량 절감(`lib/grok-review.sh`, 2026-12-07 측정, 동일 1줄 질문): 기본 `grok -p` 입력 ~21.4k 토큰(캐시 포함)·$0.034 → `--tools Read --no-subagents --disable-web-search --no-memory` 적용 시 ~10.7k·$0.017(절반). `--system-prompt-file` 교체는 효과 없음(소폭 증가), `-m grok-4.7-build-fast`는 비용 증가($0.038)로 미사용. Orca `worker-start --agent grok`은 도구 제한을 전달할 수 없고 `orca-guard.sh`는 스크립트 호출을 차단하지 않으므로 Orca 안팎 모두 `~/agent/lib/grok-review.sh`로 실행함. 17KB diff 실제 리뷰는 기본 effort $0.346(출력 41k) → `--effort low` $0.092(출력 7.4k)로 기본값 low 적용(`GROK_REVIEW_EFFORT`로 변경 가능).
 
 ## 13. 정기 ping (macOS 전용, 선택)
 

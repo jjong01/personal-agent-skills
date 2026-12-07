@@ -39,8 +39,9 @@ Claude Code 전용 위임 세부 규칙, AGENTS.md에서 import
 ## D. 기타 위임 운영 세부
 
 ### 실행 경로·보고 처리
-- Orca 세션(`ORCA_TERMINAL_HANDLE`·`ORCA_CLI_COMMAND` 설정 또는 Orca chat): 구현·`/delegate`·`/offload`·브라우저 확인·의견 요청 모두 `orchestration` 스킬의 `worker-start`(`--agent antigravity` / `grok`)로 실행함. 의견 요청은 `antigravity`·`grok` 읽기 전용 작업자를 병렬로 시작해 `worker_done` 보고를 종합함. 코디네이터(Claude 메인)가 diff 검토, 시험 실행, 체크리스트 갱신, agy 사용량 기록을 맡음.
-- Orca 밖: 구현·`/delegate`·브라우저 확인은 `stage-runner`(agy), 의견 요청은 `agy -p`·`grok -p`를 직접 실행함.
+- Orca 세션(`ORCA_TERMINAL_HANDLE`·`ORCA_CLI_COMMAND` 설정 또는 Orca chat): 구현·`/delegate`·`/offload`·브라우저 확인·의견 요청은 `orchestration` 스킬의 `worker-start`(`--agent antigravity` / `grok`)로 실행함. 의견 요청은 agy(`antigravity`)가 기본이며, 사용자가 Grok을 지목할 때만 `grok` 읽기 전용 작업자를 병렬 추가해 `worker_done` 보고를 종합함. 코디네이터(Claude 메인)가 diff 검토, 시험 실행, 체크리스트 갱신, agy 사용량 기록을 맡음.
+- Orca 밖: 구현·`/delegate`·브라우저 확인은 `stage-runner`(agy), 의견 요청은 `agy -p`(사용자가 Grok 지목 시 `grok -p` 병렬)를 직접 실행함.
+- Grok 교차 리뷰: Orca 안팎 모두 `~/agent/lib/grok-review.sh <repo> <range>`로 실행함(diff만 전달, Read 도구만 허용, 최대 4턴).
 - `QUESTIONS` 수신 시 사용자에게 묻고 답을 붙여 재실행함. `STAGE REPORT`(또는 `worker_done`) 수신 시 요약 후 커밋 승인을 받음.
 
 ### 커밋 전 계획 문서 동기화
@@ -51,7 +52,7 @@ Claude Code 전용 위임 세부 규칙, AGENTS.md에서 import
 - 백그라운드 서브에이전트(`sonnet`, 필요 맥락 전달): 문서·계획·리뷰·스크립트·설정·agy 대기 등 비제품 다단계 작업, 또는 모든 agy 한도 소진 시 코드 작업에 사용해 메인 대화를 유지함.
 - 1~2개 명령 작업, 파괴적 확인(포맷·삭제), 커밋·push는 메인에 둠. 서브에이전트는 커밋·push를 금지하고 정책 질문은 반환하며, 메인은 서브에이전트가 작업 중인 파일을 동시에 수정하지 않음.
 - 병렬 요청: 대상 파일·영역이 겹치지 않을 때만 최대 3개 동시 실행함. 코드 작업은 빌드·시험 충돌 방지를 위해 `isolation: worktree`를 사용함. 같은 파일·공유 컴포넌트를 건드리는 작업과 1~3줄 수정은 한 에이전트에서 순차 처리함.
-- 병합 전 리뷰: 피처 브랜치를 통합 브랜치(예: `develop`)에 병합하기 직전 `/code-review low`를 백그라운드 서브에이전트로 자동 실행해 요약만 읽음. 변경 경로·diff에 인증·로그인·세션·권한·역할·결제·토큰·비밀번호·개인정보·파일 업로드가 포함되면 `/security-review`를 병행함. 이와 함께 Grok 읽기 전용 교차 리뷰를 시범 수행하고(첫 실행 후 채택 여부 결정) 결과를 보고해 수정 여부를 사용자가 결정하게 함. `/simplify`는 제안 시에만 실행함.
+- 병합 전 리뷰: 피처 브랜치를 통합 브랜치(예: `develop`)에 병합하기 직전, 또는 통합 브랜치에 직접 커밋한 작업을 배포 브랜치(예: `main`)에 병합하기 직전 `/code-review low`를 백그라운드 서브에이전트로 자동 실행해 요약만 읽음(변경 경로·diff에 인증·로그인·세션·권한·역할·결제·토큰·비밀번호·개인정보·파일 업로드가 포함되면 `/security-review` 병행). Grok 읽기 전용 교차 리뷰(`~/agent/lib/grok-review.sh <repo> <range>`)는 배포 브랜치(`main`) 병합 직전이며 위험 경로 변경이 있을 때만 추가하고, 피처→통합 병합이나 문서·문구만 바뀐 변경은 생략함. 결과를 보고해 수정 여부를 사용자가 결정하게 하며, `/simplify`는 제안 시에만 실행함.
 
 ### 모델·할당량 안내
 - agy 위임 작업: Claude 모델을 추천하지 않음. 착수 전 `~/.cache/agy-quota.tsv`에서 Gemini 5시간/주간 잔여량을 한 줄로 안내하고, 보고 요약 시 사용된 agy 모델과 할당량 변화를 전달함.
