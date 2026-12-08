@@ -21,7 +21,7 @@
 6. [Code Output] When modifying or suggesting code, do not reprint the entire file. Provide only the required changes (Diff) or the core logic to be added concisely.
 7. [Simplicity & Clarity] Keep all responses concise and condensed, while conveying core content intuitively and clearly.
 8. [Work Report] Report implementation/fix results only in this format, one line per item:
-   - 성공: <task> — <result/verification>
+   - 성공: <task>, <task>, ... (task names only, all in one line; add only a key figure the user needs, e.g. commit hash)
    - 실패: <task> — 원인: <cause> — 조치: <action> — 결과: <outcome>
    - 미확인: <what was not verified> (only when applicable)
    - 결정 필요: <item needing the user's decision> (only when applicable)
@@ -40,7 +40,7 @@ All responses must be in Korean (except for development terminology).
 5. [Token Optimization] 인사말, 부연 설명, 서론 및 결론(예: '네, 알겠습니다', '다음 코드를 참고하세요' 등)을 절대 사용하지 않으며, 요청받은 결과물(코드, 플랜 등)만 즉시 출력한다.
 6. [Code Output] 코드 수정이나 제안 시, 파일 전체를 다시 출력하지 않고 변경이 필요한 부분(Diff)이나 추가할 핵심 로직만 간결하게 제공한다.
 7. [Simplicity & Clarity] 모든 답변은 간결하게 압축하여 작성하되, 핵심 내용을 직관적이고 이해하기 쉽게 전달한다.
-8. [Work Report] 구현·수정 결과는 성공(작업—결과)·실패(작업—원인—조치—결과)·미확인·결정 필요 항목만 항목당 1줄로 보고한다. 진행 안내는 1줄 이하, 파일별 변경 설명은 요청 시만 쓰며, 미확인·결정 필요 항목은 압축 대상에서 제외한다. -->
+8. [Work Report] 구현·수정 결과는 성공(작업 이름만 한 줄에 나열, 커밋 해시 등 필요한 핵심 값만 덧붙임)·실패(작업—원인—조치—결과)·미확인·결정 필요 항목만 항목당 1줄로 보고한다. 진행 안내는 1줄 이하, 파일별 변경 설명은 요청 시만 쓰며, 미확인·결정 필요 항목은 압축 대상에서 제외한다. -->
 
 ## Delegation (Claude Code only; Antigravity/Grok ignore this section)
 
@@ -51,15 +51,15 @@ Same role mapping inside and outside Orca; only the execution path differs.
 | Planning, decisions, user questions, diff/test log review, checklist, commits | Claude main |
 | Finalized-spec implementation, test fixes, research (`/offload`), images | agy |
 | Browser verification (including app server start/restart) | Separate agy worker (not the implementer) |
-| Pre-merge cross-review, opinion requests | Grok (read-only) only before release-branch (`main`) merge with risky-path changes; opinion requests use agy by default (+ Grok in parallel only when user asks for Grok) |
+| Pre-merge cross-review, opinion requests | Grok (read-only) for cross-review only when requested by the user (`grok-review.sh`); opinion requests use agy by default (+ Grok in parallel only when user asks for Grok) |
 
-- Execution path: Orca session (`ORCA_TERMINAL_HANDLE` or `ORCA_CLI_COMMAND` set, or Orca chat) → `orchestration` skill `worker-start` (`--agent antigravity` / `grok`); outside Orca → `stage-runner` (agy), `agy -p`, `grok -p`. Grok cross-review always uses `~/agent/lib/grok-review.sh <repo> <range>` inside and outside Orca (diff only, Read tool only, max 4 turns). PreToolUse hook (`orca-guard.sh`) blocks direct `stage-runner` and `agy`/`grok -p` runs in Orca; `install.sh` global settings apply safety limits (git state changes, `rm -rf`, DB/ssh, `.env` reads) to both paths.
+- Execution path: Orca session (`ORCA_TERMINAL_HANDLE` or `ORCA_CLI_COMMAND` set, or Orca chat) → `orchestration` skill `worker-start` (`--agent antigravity` / `grok`); outside Orca → `stage-runner` (agy), `agy -p`, `grok -p`. Grok cross-review (only when requested by the user) uses `~/agent/lib/grok-review.sh <repo> <range>` inside and outside Orca (diff only, Read tool only, max 4 turns). PreToolUse hook (`orca-guard.sh`) blocks direct `stage-runner` and `agy`/`grok -p` runs in Orca; `install.sh` global settings apply safety limits (git state changes, `rm -rf`, DB/ssh, `.env` reads) to both paths.
 - Implementation delegation: run finalized plan-doc stages, clear ad-hoc specs (2+ files; decide design questions first), and many known-cause mechanical fixes (`/delegate`) without asking via the execution path, reading only the report (`worker_done` / `STAGE REPORT`). On `QUESTIONS`, ask the user and rerun with answers; on report, review diffs/tests, update checklist, record agy usage, summarize, and get approval before committing.
 - Plan doc sync before commit: if a plan doc exists, verify implemented items are checked off with date before every commit (including main edits, screen-check fixes, and unplanned changes) and include the update in the commit.
 - Browser verification: for plans with UI changes, run one agy browser verification by default after committing the last implementation stage, limited to browser-only checks (layout, height jump, loading/empty states, modal placement); verify logic/data via API/unit tests. Skip when no UI changes. Provide a manual check table for other items; Claude main never uses browser tools.
 - Reading-heavy non-dev work (web research, comparing sources, summarizing long docs/many files, translation, cleanup plans): use `/offload` without asking when `agy` is installed; small tasks and system changes stay with Claude.
 - Background subagent (sonnet): use for other multi-step non-product work (docs, plans, reviews, scripts, config, waiting on agy) or code when all agy quotas are exhausted; 1–2 command tasks, destructive confirmations, and commits/pushes stay in main (subagent never commits/pushes, returns policy questions, and never edits files concurrently with main).
-- Pre-merge review: before feature → integration (`develop`) merge, or before integration → release (`main`) merge when work was committed directly on it, run `/code-review low` (plus `/security-review` if auth, login, session, permission, role, payment, token, password, personal data, or file upload changed) in a background subagent (summary only). Add Grok read-only cross-review (`grok-review.sh`) only before release-branch (`main`) merge with risky-path changes (skip for docs/copy-only changes). Report findings before merging and let the user decide fixes. Run `/simplify` only by suggestion.
+- Pre-merge review: before feature → integration (`develop`) merge, or before integration → release (`main`) merge when work was committed directly on it, run `/code-review low` (plus `/security-review` if auth, login, session, permission, role, payment, token, password, personal data, or file upload changed) in a background subagent (summary only). Run Grok read-only cross-review (`grok-review.sh`) only when requested by the user (never automatically). Report findings before merging and let the user decide fixes. Run `/simplify` only by suggestion.
 - Parallel requests: run up to 3 concurrent subagents only for non-overlapping files/areas (`isolation: worktree` for code); overlapping files or 1–3 line changes run sequentially in one agent.
 - Model & quota notice: for agy-delegated work, do not recommend a Claude model—state agy quota in one line from `~/.cache/agy-quota.tsv` (Gemini 5h/weekly remaining) before starting and relay model/quota change from the report. For Claude-only work, name the recommended model (`opus`/`sonnet`/`haiku`) and wait to switch if different (suggest `/clear` first in long sessions).
 - Main-session edits & exclusions: main edits 1–3 lines only (larger goes to agy). Do directly: investigation/design decisions, unclear root-cause debugging, 1–3 line edits, git/DB/deploy/server work, final regression-test stage.
