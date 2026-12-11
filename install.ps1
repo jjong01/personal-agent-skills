@@ -25,6 +25,25 @@ function Same-Path($a, $b) {
     return $na -ieq $nb
 }
 
+# 파일 심볼릭 링크 생성(PowerShell 5.1의 New-Item SymbolicLink 실패 우회)
+function Invoke-Mklink($dest, $src) {
+    if ($dest -match '"' -or $src -match '"') {
+        return @{ ExitCode = 1; Output = '경로에 따옴표를 포함할 수 없음' }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = 'cmd.exe'
+    $psi.Arguments = "/c mklink `"$dest`" `"$src`""
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $p.StandardOutput.ReadToEnd()
+    $stderr = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    return @{ ExitCode = $p.ExitCode; Output = ($stdout + $stderr).Trim() }
+}
+
 # 링크 생성. 디렉터리는 정션(관리자 권한 불필요), 파일은 심볼릭 링크
 function New-Link($src, $dest) {
     if (Same-Path (Get-LinkTarget $dest) $src) { Write-Host "ok      $dest"; return }
@@ -50,7 +69,13 @@ function New-Link($src, $dest) {
     $isDir = (Get-Item -LiteralPath $src -Force).PSIsContainer
     if ($DryRun) { Write-Host "[dry-run] link $dest -> $src"; return }
     if ($isDir) { New-Item -ItemType Junction -Path $dest -Target $src | Out-Null }
-    else { New-Item -ItemType SymbolicLink -Path $dest -Target $src | Out-Null }
+    else {
+        $res = Invoke-Mklink $dest $src
+        if ($res.ExitCode -ne 0) {
+            Write-Host "오류: 파일 심볼릭 링크 생성 실패 ($dest -> $src): $($res.Output)" -ForegroundColor Red
+            exit 1
+        }
+    }
     Write-Host "linked  $dest -> $src"
 }
 
@@ -60,8 +85,8 @@ function Test-SymlinkPrivilege {
     New-Item -ItemType Directory -Path $tmp | Out-Null
     try {
         $f = Join-Path $tmp 'a.txt'; Set-Content -Path $f -Value 'x'
-        New-Item -ItemType SymbolicLink -Path (Join-Path $tmp 'b.txt') -Target $f -ErrorAction Stop | Out-Null
-        return $true
+        $res = Invoke-Mklink (Join-Path $tmp 'b.txt') $f
+        return ($res.ExitCode -eq 0)
     } catch { return $false }
     finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }
@@ -89,6 +114,66 @@ if ($DryRun -and -not (Test-Path "$H\agent\AGENTS.md")) {
 } else {
     New-Link "$H\agent\AGENTS.md" "$H\.claude\CLAUDE.md"
     New-Link "$H\agent\AGENTS.md" "$H\.gemini\GEMINI.md"
+}
+
+Write-Host '## 2-1. Grok (설치된 PC만)'
+$hasGrok = (Test-Path -LiteralPath "$H\.grok") -or [bool](Get-Command grok -ErrorAction SilentlyContinue)
+if ($hasGrok) {
+    if ($DryRun -and -not (Test-Path -LiteralPath "$H\agent\AGENTS.md")) {
+        Write-Host "[dry-run] link $H\.grok\AGENTS.md -> $H\agent\AGENTS.md"
+    } else {
+        New-Link "$H\agent\AGENTS.md" "$H\.grok\AGENTS.md"
+    }
+    $grokCfg = "$H\.grok\config.toml"
+    $hasSkillsSec = $false
+    $cfgLines = @()
+    if (Test-Path -LiteralPath $grokCfg -PathType Leaf) {
+        $cfgLines = @(Get-Content -LiteralPath $grokCfg -Encoding UTF8)
+        $hasSkillsSec = [bool]($cfgLines | Where-Object { $_ -match '^\[skills\]\s*(#.*)?$' })
+    }
+    if ($hasSkillsSec) {
+        $inSec = $false
+        $ignoreLines = @()
+        foreach ($line in $cfgLines) {
+            if ($line -match '^\[skills\]\s*(#.*)?$') { $inSec = $true; continue }
+            if ($inSec -and $line -match '^\[') { break }
+            if ($inSec -and $line -match '^\s*ignore\s*=') { $ignoreLines += $line }
+        }
+        $joined = $ignoreLines -join "`n"
+        if ($joined -match 'delegate' -and $joined -match 'offload' -and $joined -match 'image-edit') {
+            Write-Host 'ok      Grok 스킬 제외 설정'
+        } else {
+            Write-Host '확인 필요: ~\.grok\config.toml [skills] ignore에 ~/.claude/skills/delegate, offload, image-edit 추가'
+        }
+    } else {
+        if (Test-Path -LiteralPath $grokCfg -PathType Leaf) {
+            $bcfg = Join-Path $Backup '.grok\config.toml'
+            if ($DryRun) { Write-Host "[dry-run] backup $grokCfg -> $bcfg" }
+            else {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $bcfg) -Force | Out-Null
+                Copy-Item -LiteralPath $grokCfg -Destination $bcfg -Force
+                Write-Host "backup  $grokCfg -> $bcfg"
+            }
+        } else {
+            if ($DryRun) { Write-Host "[dry-run] mkdir $H\.grok" }
+            else { New-Item -ItemType Directory -Path "$H\.grok" -Force | Out-Null }
+        }
+        if ($DryRun) {
+            Write-Host "[dry-run] $grokCfg 에 [skills] ignore 추가"
+        } else {
+            $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+            $existing = if (Test-Path -LiteralPath $grokCfg -PathType Leaf) { [IO.File]::ReadAllText($grokCfg, $utf8NoBom) } else { '' }
+            $sep = ''
+            if ($existing.Length -gt 0) {
+                $sep = if ($existing.EndsWith("`n")) { "`n" } else { "`n`n" }
+            }
+            $block = "[skills]`n# Claude Code 전용 스킬(agy 위임)은 Grok에서 제외`nignore = [`"~/.claude/skills/delegate`", `"~/.claude/skills/offload`", `"~/.claude/skills/image-edit`"]`n"
+            [IO.File]::WriteAllText($grokCfg, $existing + $sep + $block, $utf8NoBom)
+            Write-Host "wrote   $grokCfg"
+        }
+    }
+} else {
+    Write-Host 'skip    Grok 없음'
 }
 
 Write-Host '## 3. 스킬 (skills\<분류>\<이름> → 도구별 skills\<이름>)'
@@ -144,6 +229,36 @@ else {
     }
 }
 
+Write-Host '## 5-1. 작업자 안전 제한 (run-agy.sh·Grok 공통: lib\safety-deny.txt)'
+if (-not $py) {
+    Write-Host 'python 없음: 안전 제한 건너뜀'
+} else {
+    $apply = Join-Path $Repo 'lib\apply-safety-deny.py'
+    $merge = Join-Path $Repo 'lib\merge-settings.py'
+    $dryArg = if ($DryRun) { @('--dry-run') } else { @() }
+
+    $safetyTmp = [IO.Path]::GetTempFileName()
+    try {
+        $jsonOut = (& $py.Source -I $apply 'agy-json') -join "`n"
+        [IO.File]::WriteAllText($safetyTmp, $jsonOut, (New-Object System.Text.UTF8Encoding($false)))
+        & $py.Source -I $merge $safetyTmp "$H\.gemini\antigravity-cli\settings.json" @dryArg
+    } finally {
+        Remove-Item -LiteralPath $safetyTmp -Force -ErrorAction SilentlyContinue
+    }
+
+    if (Test-Path -LiteralPath "$H\.gemini" -PathType Container) {
+        & $py.Source -I $apply 'agy-shared' "$H\.gemini\config\config.json" @dryArg
+    } else {
+        Write-Host 'skip    ~\.gemini 없음'
+    }
+
+    if ($hasGrok) {
+        & $py.Source -I $apply 'grok' "$H\.grok\config.toml" @dryArg
+    } else {
+        Write-Host 'skip    Grok 없음'
+    }
+}
+
 Write-Host '## 6. 도구 확인'
 $hints = [ordered]@{
     'claude' = 'https://docs.claude.com/claude-code 설치 안내 참고'
@@ -167,7 +282,7 @@ if ($missing.Count -gt 0) {
 
 Write-Host '## 7. 점검'
 $broken = @()
-$checks = @("$H\agent\AGENTS.md", "$H\agent\delegation.md", "$H\agent\lib", "$H\.claude\CLAUDE.md", "$H\.gemini\GEMINI.md")
+$checks = @("$H\agent\AGENTS.md", "$H\agent\delegation.md", "$H\agent\lib", "$H\.claude\CLAUDE.md", "$H\.gemini\GEMINI.md", "$H\.grok\AGENTS.md")
 foreach ($dir in @("$H\.claude\skills", "$H\.gemini\config\skills", "$H\.claude\agents")) {
     if (Test-Path -LiteralPath $dir) { $checks += @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object { $_.FullName }) }
 }
