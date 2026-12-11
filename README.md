@@ -41,8 +41,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -DryRun   # 먼저 확인
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-- 파일 심볼릭 링크 때문에 **개발자 모드**(설정 > 시스템 > 개발자용) 또는 관리자 권한이 필요함. 없으면 아무것도 바꾸지 않고 안내 후 종료함.
-- 스킬 폴더는 정션으로 연결함. agy 위임 스킬(delegate·offload·image-edit)은 Git Bash와 Python이 필요함.
+- 파일·디렉터리 심볼릭 링크 때문에 **개발자 모드**(설정 > 시스템 > 개발자용) 또는 관리자 권한이 필요함. 없으면 아무것도 바꾸지 않고 안내 후 종료함.
+- 디렉터리는 심볼릭 링크(`mklink /D`)로 연결하며, 실패 시 정션으로 대체함(정션은 agy에서 인식되지 않을 수 있음). agy 위임 스킬(delegate·offload·image-edit)은 Git Bash와 Python이 필요함.
 - Git Bash에서 `install.sh`를 실행하면 링크 대신 복사본이 생길 수 있으므로 Windows에서는 `install.ps1`을 사용함.
 
 새 PC에서도 한 번 실행하면 아래 구성이 만들어짐. 다시 실행해도 안전하며, 기존 파일·폴더는 `~/.agent-skills-backup/<시각>/`으로 옮긴 뒤 링크함.

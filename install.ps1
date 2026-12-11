@@ -1,7 +1,7 @@
 ﻿# 에이전트 작업 환경 설치 (Windows PowerShell 5.1+ / PowerShell 7)
 # 폴더 구조, 공통 규칙(AGENTS.md) 연결, 스킬 연결. install.sh와 같은 결과를 만듦
 # 사용: powershell -ExecutionPolicy Bypass -File .\install.ps1 [-DryRun]
-# 파일 심볼릭 링크는 개발자 모드(설정 > 시스템 > 개발자용) 또는 관리자 권한이 필요함
+# 파일·디렉터리 심볼릭 링크는 개발자 모드(설정 > 시스템 > 개발자용) 또는 관리자 권한이 필요함
 # 다시 실행해도 안전함. 기존 파일·폴더는 ~\.agent-skills-backup\<시각>\ 으로 옮긴 뒤 링크함
 param([switch]$DryRun)
 $ErrorActionPreference = 'Stop'
@@ -25,14 +25,40 @@ function Same-Path($a, $b) {
     return $na -ieq $nb
 }
 
-# 파일 심볼릭 링크 생성(PowerShell 5.1의 New-Item SymbolicLink 실패 우회)
-function Invoke-Mklink($dest, $src) {
+# 네이티브 명령 stderr로 NativeCommandError가 발생하지 않도록 호출 구간만 ErrorActionPreference를 낮춤
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory = $true)][string]$Command,
+        [string[]]$Arguments = @(),
+        [switch]$QuietStderr
+    )
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        if ($QuietStderr) {
+            & $Command @Arguments 2>$null
+        } else {
+            & $Command @Arguments
+        }
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+# 심볼릭 링크 생성(PowerShell 5.1의 New-Item SymbolicLink 실패 우회)
+function Invoke-Mklink {
+    param(
+        [Parameter(Mandatory = $true)][string]$dest,
+        [Parameter(Mandatory = $true)][string]$src,
+        [switch]$Dir
+    )
     if ($dest -match '"' -or $src -match '"') {
         return @{ ExitCode = 1; Output = '경로에 따옴표를 포함할 수 없음' }
     }
+    $flag = if ($Dir) { '/D ' } else { '' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'cmd.exe'
-    $psi.Arguments = "/c mklink `"$dest`" `"$src`""
+    $psi.Arguments = "/c mklink $flag`"$dest`" `"$src`""
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -44,7 +70,7 @@ function Invoke-Mklink($dest, $src) {
     return @{ ExitCode = $p.ExitCode; Output = ($stdout + $stderr).Trim() }
 }
 
-# 링크 생성. 디렉터리는 정션(관리자 권한 불필요), 파일은 심볼릭 링크
+# 링크 생성. 디렉터리·파일 모두 심볼릭 링크로 만들고, 디렉터리만 실패 시 정션으로 대체함
 function New-Link($src, $dest) {
     if (Same-Path (Get-LinkTarget $dest) $src) { Write-Host "ok      $dest"; return }
     $parent = Split-Path -Parent $dest
@@ -68,8 +94,13 @@ function New-Link($src, $dest) {
     }
     $isDir = (Get-Item -LiteralPath $src -Force).PSIsContainer
     if ($DryRun) { Write-Host "[dry-run] link $dest -> $src"; return }
-    if ($isDir) { New-Item -ItemType Junction -Path $dest -Target $src | Out-Null }
-    else {
+    if ($isDir) {
+        $res = Invoke-Mklink $dest $src -Dir
+        if ($res.ExitCode -ne 0) {
+            Write-Host "경고: 디렉터리 심볼릭 링크 실패, 정션으로 대체함(agy 인식 안 될 수 있음): $dest ($($res.Output))" -ForegroundColor Yellow
+            New-Item -ItemType Junction -Path $dest -Target $src | Out-Null
+        }
+    } else {
         $res = Invoke-Mklink $dest $src
         if ($res.ExitCode -ne 0) {
             Write-Host "오류: 파일 심볼릭 링크 생성 실패 ($dest -> $src): $($res.Output)" -ForegroundColor Red
@@ -79,7 +110,7 @@ function New-Link($src, $dest) {
     Write-Host "linked  $dest -> $src"
 }
 
-# 파일 심볼릭 링크 생성 가능 여부를 변경 전에 확인함
+# 심볼릭 링크 생성 가능 여부를 변경 전에 확인함
 function Test-SymlinkPrivilege {
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('agent-link-test-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -92,7 +123,7 @@ function Test-SymlinkPrivilege {
 }
 
 if (-not (Test-SymlinkPrivilege)) {
-    Write-Host '파일 심볼릭 링크를 만들 수 없음. 아래 중 하나 후 다시 실행:' -ForegroundColor Yellow
+    Write-Host '심볼릭 링크를 만들 수 없음. 아래 중 하나 후 다시 실행:' -ForegroundColor Yellow
     Write-Host '  1) 설정 > 시스템 > 개발자용 > 개발자 모드 켜기'
     Write-Host '  2) PowerShell을 관리자 권한으로 실행'
     exit 1
@@ -225,7 +256,7 @@ else {
     foreach ($p in $pairs) {
         $a = @('-I', $merge, $p[0], $p[1])
         if ($DryRun) { $a += '--dry-run' }
-        & $py.Source @a
+        Invoke-Native $py.Source $a
     }
 }
 
@@ -235,25 +266,26 @@ if (-not $py) {
 } else {
     $apply = Join-Path $Repo 'lib\apply-safety-deny.py'
     $merge = Join-Path $Repo 'lib\merge-settings.py'
-    $dryArg = if ($DryRun) { @('--dry-run') } else { @() }
+    $dryArg = @()
+    if ($DryRun) { $dryArg = @('--dry-run') }
 
     $safetyTmp = [IO.Path]::GetTempFileName()
     try {
-        $jsonOut = (& $py.Source -I $apply 'agy-json') -join "`n"
+        $jsonOut = (Invoke-Native $py.Source @('-I', $apply, 'agy-json')) -join "`n"
         [IO.File]::WriteAllText($safetyTmp, $jsonOut, (New-Object System.Text.UTF8Encoding($false)))
-        & $py.Source -I $merge $safetyTmp "$H\.gemini\antigravity-cli\settings.json" @dryArg
+        Invoke-Native $py.Source (@('-I', $merge, $safetyTmp, "$H\.gemini\antigravity-cli\settings.json") + $dryArg)
     } finally {
         Remove-Item -LiteralPath $safetyTmp -Force -ErrorAction SilentlyContinue
     }
 
     if (Test-Path -LiteralPath "$H\.gemini" -PathType Container) {
-        & $py.Source -I $apply 'agy-shared' "$H\.gemini\config\config.json" @dryArg
+        Invoke-Native $py.Source (@('-I', $apply, 'agy-shared', "$H\.gemini\config\config.json") + $dryArg)
     } else {
         Write-Host 'skip    ~\.gemini 없음'
     }
 
     if ($hasGrok) {
-        & $py.Source -I $apply 'grok' "$H\.grok\config.toml" @dryArg
+        Invoke-Native $py.Source (@('-I', $apply, 'grok', "$H\.grok\config.toml") + $dryArg)
     } else {
         Write-Host 'skip    Grok 없음'
     }
@@ -292,15 +324,15 @@ foreach ($c in $checks) {
 }
 if ($broken.Count -gt 0) { $broken | ForEach-Object { Write-Host "깨진 링크: $_" } } else { Write-Host 'ok      링크 정상' }
 if (Get-Command agy -ErrorAction SilentlyContinue) {
-    $m = (& agy models 2>$null) -join "`n"
+    $m = (Invoke-Native 'agy' @('models') -QuietStderr) -join "`n"
     if ($m -match 'gemini') { Write-Host 'ok      agy 모델 목록 조회됨(로그인 상태)' }
     else { Write-Host '확인 필요: agy models 실패. agy를 한 번 실행해 로그인' }
-    $mc = (& agy mcp list 2>$null) -join "`n"
+    $mc = (Invoke-Native 'agy' @('mcp', 'list') -QuietStderr) -join "`n"
     if ($mc -match '(?m)^chrome-devtools') { Write-Host 'ok      agy chrome-devtools MCP 등록됨(브라우저 확인)' }
     else { Write-Host '선택: 브라우저 확인을 맡기려면 agy mcp add chrome-devtools npx -y chrome-devtools-mcp@1.10.1' }
 } else { Write-Host '확인 필요: agy 없음. delegate·offload·image-edit는 agy가 있어야 위임함' }
 if ($py) {
-    & $py.Source -c 'import PIL' 2>$null
+    Invoke-Native $py.Source @('-c', 'import PIL') -QuietStderr | Out-Null
     if ($LASTEXITCODE -eq 0) { Write-Host 'ok      python·PIL' } else { Write-Host '참고: PIL 없음(image-edit만 필요): pip install pillow' }
 } else { Write-Host '확인 필요: python 없음(run-agy.sh·설정 병합에 필요)' }
 $plug = Join-Path $H '.claude\plugins'
