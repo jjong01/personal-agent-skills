@@ -105,7 +105,7 @@ run-offload.sh 호출 → agy plan 모드로 웹 검색/문서 독해 (읽기 �
 - **한도 판단**: `~/.cache/agy-quota.tsv`(상태줄 5분 캐시, 환경 변수 `AGY_QUOTA_FILE`로 변경 가능)에서 묶음별 5시간·주간 중 작은 값을 쓴다. 5% 미만 소진 → 대체 순서의 다음 묶음 모델, 20% 미만 `부족` 표시. 캐시가 없거나 30분 초과, 또는 묶음 행이 없으면(Argon 등) 한도 미확인으로 tsv 선택을 그대로 쓴다.
 - **전체 소진**: `QUOTA` 출력과 종료 코드 3 → 즉시 중단 후 초기화 시각 안내(대기 또는 사용자 승인 시 Claude 직접 구현).
 - **매핑 변경·평가**: tsv 용도 열 한 줄 수정. `~/agent/notes/agy-model-log.md`에 같은 용도 통과 기록 3건 이상이면 교체 제안.
-- 현재 tsv 기준 예시(변경될 수 있음): 구현-하 `gemini-4-hydrogen-medium`, 구현-중 `gemini-4-hydrogen-high`, 구현-상 `gemini-4-argon-medium`, 점검 `gemini-3.8-flash-high`, 브라우저 `gemini-3.8-flash-medium`.
+- 현재 tsv 기준 예시(변경될 수 있음): 구현-하 `gemini-4-hydrogen-medium`, 구현-중 `gemini-4-hydrogen-high`, 구현-상 `gemini-4-argon-medium`, 점검 `gemini-4-hydrogen-high`, 브라우저 `gemini-4-hydrogen-medium`.
 
 ## 6. 자주 겪는 문제와 대처
 
@@ -219,7 +219,8 @@ agy도 같은 `SKILL.md` 형식을 읽음(전역 `~/.gemini/config/skills/<이�
 - `./install.sh --with-ping` (`--dry-run` 병행 가능). 시각 변경: `PING_TIMES="07:00 12:01" ./install.sh --with-ping`
 - 동작: `extras/scheduled-ping/`를 `~/agent/scheduled-ping`으로 연결, plist 템플릿의 `__HOME__`·시각을 치환해 `~/Library/LaunchAgents/local.agent-ping.{claude,agy}.plist`에 쓰고 `launchctl bootstrap gui/<uid>`로 등록(이미 있으면 bootout 후 재등록)
 - 기존 `*.claude-ping`·`*.agy-ping` 작업이 있으면 중복 실행되므로 경고만 출력함. 제거는 직접 수행
-- 모델·바이너리 경로: 각 `run-*.sh` 상단 변수(`MODEL`, `CLAUDE_BIN`, `AGY_BIN`)
+- 바이너리 경로·모델: 각 `run-*.sh` 상단 변수(`CLAUDE_BIN`, `AGY_BIN`, `MODEL`). `run-agy.sh`는 `MODEL`을 비워 두면 실행 시 `agy models`에서 가장 가벼운 Gemini Low 모델(Flash → Hydrogen → Neon → Carbon 순)을 자동 선택하며(1회 재시도 포함), `MODEL` 환경변수로 고정 가능함
+- 실제 사용한 모델은 로그의 `ping start (agy, <모델>)` 줄에 기록됨
 - 대상 아님: Grok Build CLI는 주간 한도만 있고 5시간 구간이 없어 ping 효과가 없음(한도만 소모). 2026-11-27 확인
 
 ### 토큰 발급·키체인 등록 (Claude용)

@@ -3,7 +3,7 @@
 # - --settings가 전역 권한을 덮어쓰므로 전역 deny + 기본 deny + .env 차단을 매번 합쳐 전달함
 # - 읽기 전용 명령을 기본 허용해 목록 밖 명령으로 실행이 중단되는 일을 줄임
 # 사용: run-agy.sh <저장소> <모델> <지시문 파일> <로그 파일> [추가 allow 규칙...]
-#   예: run-agy.sh ~/dev/app gemini-3.8-flash-high p.txt run.log 'command(mvn test)'
+#   예: run-agy.sh ~/dev/app gemini-4-hydrogen-high p.txt run.log 'command(mvn test)'
 # 규칙은 공백 단위 접두어 일치: command(mvn test)는 'mvn test -q'는 허용하나 'mvn test-compile'·'mvn -q test'는 허용하지 않음. '*'를 붙이면 일치하지 않음
 # 환경 변수 AGY_MODE: accept-edits(기본, 파일 수정 자동 승인) | plan(읽기 전용 점검)
 #          AGY_BROWSER=1: 브라우저 확인용 chrome-devtools MCP 도구 허용(설치·디버깅·파일 업로드 도구 제외)
