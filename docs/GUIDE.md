@@ -105,7 +105,7 @@ run-offload.sh 호출 → agy plan 모드로 웹 검색/문서 독해 (읽기 �
 - **한도 판단**: `~/.cache/agy-quota.tsv`(상태줄 5분 캐시, 환경 변수 `AGY_QUOTA_FILE`로 변경 가능)에서 묶음별 5시간·주간 중 작은 값을 쓴다. 5% 미만 소진 → 대체 순서의 다음 묶음 모델, 20% 미만 `부족` 표시. 캐시가 없거나 30분 초과, 또는 묶음 행이 없으면(Argon 등) 한도 미확인으로 tsv 선택을 그대로 쓴다.
 - **전체 소진**: `QUOTA` 출력과 종료 코드 3 → 즉시 중단 후 초기화 시각 안내(대기 또는 사용자 승인 시 Claude 직접 구현).
 - **매핑 변경·평가**: tsv 용도 열 한 줄 수정. `~/agent/notes/agy-model-log.md`에 같은 용도 통과 기록 3건 이상이면 교체 제안.
-- 현재 tsv 기준 예시(변경될 수 있음): 구현-하 `gemini-4-hydrogen-medium`, 구현-중 `gemini-4-hydrogen-high`, 구현-상 `gemini-4-argon-medium`, 점검 `gemini-4-hydrogen-high`, 브라우저 `gemini-4-hydrogen-medium`.
+- 현재 tsv 기준 예시(변경될 수 있음): 구현-하 `gemini-4-hydrogen-medium`, 구현-중 `gemini-4-hydrogen-high`, 구현-상 `gemini-4-hydrogen-xhigh`, 점검 `gemini-4-hydrogen-high`, 브라우저 `gemini-4-hydrogen-medium`.
 
 ## 6. 자주 겪는 문제와 대처
 
