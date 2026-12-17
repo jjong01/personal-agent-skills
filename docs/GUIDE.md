@@ -227,7 +227,11 @@ agy도 같은 `SKILL.md` 형식을 읽음(전역 `~/.gemini/config/skills/<이�
 
 1. 별도 터미널에서 `claude setup-token` 실행 후 출력된 `sk-ant-oat01-...` 토큰 복사
 2. `security add-generic-password -U -a "$(id -un)" -s claude-ping-oauth -w` 실행 후 프롬프트에 토큰 붙여넣기
-3. 토큰이 없으면 기존 로그인 상태로 실행함(만료 시 실패 가능)
+3. 추가 계정(기본 최대 3개: `claude-ping-oauth`, `claude-ping-oauth-2`, `claude-ping-oauth-3`): 계정별로 로그인해 `claude setup-token` 실행 후 서비스 이름만 바꿔 저장함
+   - 예: `security add-generic-password -U -a "$(id -un)" -s claude-ping-oauth-2 -w`
+   - 예: `security add-generic-password -U -a "$(id -un)" -s claude-ping-oauth-3 -w`
+4. 키체인에 등록한 계정(서비스)만 ping되며, 없는 서비스는 `skip` 후 다음으로 넘어감. 등록된 토큰이 하나도 없으면 기존 로그인 상태로 1회 실행함(만료 시 실패 가능)
+5. 확인(실제 실행 없음): `PING_DRY_RUN=1 bash ~/agent/scheduled-ping/run-claude.sh` (목록 변경은 `KEYCHAIN_SERVICES` 환경변수 사용)
 
 ### 로그·점검·교체
 

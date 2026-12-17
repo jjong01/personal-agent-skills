@@ -229,8 +229,14 @@ if (( WITH_PING )); then
       run launchctl bootstrap "gui/$uid" "$dest"
       echo "등록    $label"
     done
-    security find-generic-password -a "$(id -un)" -s claude-ping-oauth >/dev/null 2>&1 \
-      && echo "ok      키체인 토큰(claude-ping-oauth) 있음" \
-      || echo "확인 필요: 키체인 토큰 없음. docs/GUIDE.md 13절 참고"
+    found_tokens=()
+    for svc in claude-ping-oauth claude-ping-oauth-2 claude-ping-oauth-3; do
+      security find-generic-password -a "$(id -un)" -s "$svc" >/dev/null 2>&1 && found_tokens+=("$svc")
+    done
+    if (( ${#found_tokens[@]} )); then
+      echo "ok      키체인 토큰 있음 (${found_tokens[*]})"
+    else
+      echo "확인 필요: 키체인 토큰 없음. docs/GUIDE.md 13절 참고"
+    fi
   fi
 fi
