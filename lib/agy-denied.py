@@ -28,7 +28,8 @@ def find_log(start, prompt_lens, dirs):
         except OSError:
             continue
         w = re.search(r"workspaceDirs=\[([^\]]*)\]", txt)
-        if not w or not any(d in w.group(1).split() for d in dirs):
+        # Windows는 로그가 C:\a, 인자가 C:/a 형태라 구분자를 맞춰 비교함
+        if not w or not any(d.replace("\\", "/") in w.group(1).replace("\\", "/").split() for d in dirs):
             continue
         pl = re.search(r"promptLength=(\d+)", txt)
         prompt_ok = bool(pl) and int(pl.group(1)) in prompt_lens

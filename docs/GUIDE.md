@@ -15,7 +15,7 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
 | 비제품 다단계 작업 (문서·리뷰·스크립트·설정·agy 대기) | Claude 백그라운드 서브에이전트 (Sonnet) | 메인 대화 유지; 모든 agy 한도 소진 시 코드 작업도 담당 |
 
 - **세션 원칙**: 메인 세션 맥락에 대량 코드·빌드 로그·웹 문서·이미지를 넣지 않음. 긴 대화는 160k 자동 요약(`autoCompactWindow`), 기능 전환 시 `/clear`.
-- **규칙 분리·import**: 공용 규칙은 `global/AGENTS.md`, Claude 전용 위임 세부(서버 PID 소유·Playwright 일괄 확인·시험 데이터·운영 세부)는 `global/delegation.md`로 분리해 `AGENTS.md` 끝의 `@~/agent/delegation.md`로 Claude Code만 읽게 함(agy·Grok은 일반 텍스트로 무시).
+- **규칙 분리·필요 시 읽기**: 공용 규칙은 `global/AGENTS.md`, Claude 전용 위임 세부(서버 PID 소유·Playwright 일괄 확인·시험 데이터·운영 세부)는 `global/delegation.md`로 분리함. 매 대화의 토큰을 아끼기 위해 자동으로 불러오지 않고, Claude Code가 위임·브라우저 확인·서버 실행·시험 데이터·병합 전 리뷰 전에 한 번 읽음. 한국어 풀이는 `docs/rules-ko.md`.
 - **기록 유지**: 중요한 결정은 계획 문서와 Claude 메모리에 기록해 세션 요약·초기화 후에도 유지함.
 
 ## 2. 폴더 구성 및 링크 관계
@@ -34,7 +34,7 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
 | 원본 경로 (`personal-agent-skills`) | 연결 경로 | 설명 |
 |---|---|---|
 | `global/AGENTS.md` | `~/agent/AGENTS.md` | 공통 전역 규칙 (아래 도구 설정 파일의 원본) |
-| `global/delegation.md` | `~/agent/delegation.md` | Claude Code 전용 위임 세부 규칙 (`AGENTS.md`에서 `@~/agent/delegation.md`로 import; agy·Grok은 무시) |
+| `global/delegation.md` | `~/agent/delegation.md` | Claude Code 전용 위임 세부 규칙 (위임 등 필요한 작업 전에 읽음; agy·Grok은 무시) |
 | `~/agent/AGENTS.md` | `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, `~/.grok/AGENTS.md` | Claude Code·agy·Grok(설치 시)에 동일 규칙 적용 |
 | `skills/<분류>/<이름>/` | `~/.claude/skills/<이름>` | 도구별 평평한 구조로 링크 (`.claude-only` 제외 시 `~/.gemini/config/skills/<이름>`에도 연결) |
 | `agents/*.md` | `~/.claude/agents/*.md` | Claude 서브에이전트 정의 (`stage-runner.md`) |

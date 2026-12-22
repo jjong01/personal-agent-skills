@@ -21,7 +21,9 @@ fi
 [[ -f "$REF" ]] || { echo "참고 이미지 없음: $REF" >&2; exit 2; }
 [[ -e "$OUT" && "$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")" == "$REF" ]] && { echo "출력 경로가 원본과 같음. 원본은 덮어쓰지 않음" >&2; exit 2; }
 
-PY="$(command -v python3 || command -v python || true)"
+# Windows의 python3는 실행되지 않는 스토어 안내용 파일일 수 있어 실제로 실행되는 것을 고름
+PY=""
+for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 [[ -z "$PY" ]] && { echo "python3(PIL)이 필요함" >&2; exit 2; }
 "$PY" -c "import PIL" 2>/dev/null || { echo "PIL 필요: pip install pillow" >&2; exit 2; }
 

@@ -6,9 +6,12 @@
 # - 차단 시 PreToolUse deny JSON 출력 후 exit 0 반환하며, 파싱 예외 시 통과함
 
 [[ -n "${ORCA_TERMINAL_HANDLE:-}" || -n "${ORCA_CLI_COMMAND:-}" ]] || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
+# Windows의 python3는 실행되지 않는 스토어 안내용 파일일 수 있어 실제로 실행되는 것을 고름
+PY=""
+for _c in python3 python; do "$_c" -c "" </dev/null >/dev/null 2>&1 && { PY="$_c"; break; }; done
+[[ -n "$PY" ]] || exit 0
 
-exec python3 -I -c '
+exec "$PY" -I -c '
 import json, re, sys
 
 REASON = (

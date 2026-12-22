@@ -123,7 +123,9 @@ for agent in "$REPO_DIR"/agents/*.md; do
 done
 
 echo "## 5. 설정 병합 (저장소 settings/ → 기기 설정, 기존 값 유지)"
-PY="$(command -v python3 || command -v python || true)"
+# Windows의 python3는 실행되지 않는 스토어 안내용 파일일 수 있어 실제로 실행되는 것을 고름
+PY=""
+for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 if [[ -z "$PY" ]]; then
   echo "python 없음: 설정 병합 건너뜀"
 else

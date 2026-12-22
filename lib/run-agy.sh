@@ -32,8 +32,9 @@ if ! printf '%s\n' "$MODELS_OUT" | awk '{print $1}' | grep -qx "$MODEL"; then
   exit 2
 fi
 
-# Windows(Git Bash)는 python3 대신 python만 있는 경우가 많음
-PY="$(command -v python3 || command -v python || true)"
+# Windows의 python3는 실행되지 않는 스토어 안내용 파일일 수 있어 실제로 실행되는 것을 고름
+PY=""
+for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 [[ -z "$PY" ]] && { echo "python3(또는 python)이 필요함" >&2; exit 2; }
 
 SETTINGS="$(SELF_DIR="$SELF_DIR" "$PY" -I - "$REPO" "$GLOBAL" "$@" <<'EOF'
@@ -41,7 +42,7 @@ import json, os, sys
 repo, glob_path, extra = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 perm = {}
 try:
-    perm = json.load(open(glob_path)).get("permissions", {})
+    perm = json.load(open(glob_path, encoding="utf-8")).get("permissions", {})
 except Exception:
     pass
 safety = [l.strip() for l in open(os.path.join(os.environ["SELF_DIR"], "safety-deny.txt"), encoding="utf-8") if l.strip() and not l.lstrip().startswith("#")]
@@ -82,6 +83,11 @@ deny.append(r"command(regex:.*\.env(\s|$|\.(?!example|template|sample)).*)")
 print(json.dumps({"permissions": {"allow": sorted(set(allow)), "deny": sorted(set(deny))}}, ensure_ascii=False))
 EOF
 )"
+# 차단 규칙을 만들지 못하면 안전장치 없이 실행하지 않고 중단함
+if [[ $? -ne 0 || "$SETTINGS" != *'"deny"'* ]]; then
+  echo "안전 설정 생성 실패: agy를 실행하지 않음" | tee "$LOG" >&2
+  exit 2
+fi
 
 cd "$REPO" || exit 2
 ADD=()
@@ -104,7 +110,7 @@ elif grep -q 'no output produced' "$LOG"; then
   echo "AGY_DENIED: (명령 확인 불가) 보고 없이 중단됨. ~/.gemini/antigravity-cli/log 확인 필요" >> "$LOG"
 fi
 # 사용량 전후 기록(보고 작성용, 보고 없이 끝난 경우 한도 소진 판단용)
-{ echo "AGY_USAGE_BEFORE (캐시):"; printf '%s\n' "$QBEFORE"; echo "AGY_USAGE:"; agy -p "/usage" 2>&1 | head -8; } >> "$LOG"
+{ echo "AGY_USAGE_BEFORE (캐시):"; printf '%s\n' "$QBEFORE"; echo "AGY_USAGE:"; MSYS_NO_PATHCONV=1 agy -p "/usage" 2>&1 | head -8; } >> "$LOG"
 # agy-models.tsv에 없는 모델이 목록에 생기면 로그 끝에 알림(모델 자동 전환은 하지 않음)
 if [[ -f "$SELF_DIR/agy-models.tsv" ]]; then
   NEW_MODELS="$(printf '%s\n' "$MODELS_OUT" | awk '{print $1}' | grep -v '^$' \

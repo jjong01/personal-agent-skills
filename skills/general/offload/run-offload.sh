@@ -17,7 +17,9 @@ fi
 [[ -f "$INSTR" ]] || { echo "지시 파일 없음: $INSTR" >&2; exit 2; }
 [[ -e "$OUT" ]] && { echo "결과 파일이 이미 있음(덮어쓰지 않음): $OUT" >&2; exit 2; }
 command -v agy >/dev/null 2>&1 || { echo "OFFLOAD_RESULT {\"ok\": false, \"reason\": \"agy 없음\"}"; exit 3; }
-PY="$(command -v python3 || command -v python || true)"
+# Windows의 python3는 실행되지 않는 스토어 안내용 파일일 수 있어 실제로 실행되는 것을 고름
+PY=""
+for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 [[ -z "$PY" ]] && { echo "python3(또는 python)이 필요함" >&2; exit 2; }
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

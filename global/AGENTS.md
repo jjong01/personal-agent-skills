@@ -29,19 +29,6 @@
 
 All responses must be in Korean (except for development terminology).
 
-<!-- 1. [Language] 모든 응답은 한국어로 작성한다. (개발 용어 제외)
-2. [Commit Message] 커밋 메시지 제안 시 커밋 대기 중인 변경 내역을 분석해 코드 스니펫으로 생성한다.
-   - 기존 저장소: 최근 커밋 이력(약 20개)의 형식을 따른다.
-   - 새 저장소: Conventional Commits + 한국어 요약(명사형 종결) + 본문에 파일별 변경사항.
-   - 커밋·PR에 AI 에이전트 사용 흔적(Co-Authored-By, Generated with, Claude·Antigravity·AI 언급)을 남기지 않는다.
-   - Claude Code에서는 /commit 스킬을 사용한다.
-3. [Documentation] Task 및 Implementation Plan은 한글로 작성하며, 단계별로 명확히 구분한다.
-4. [Commenting] 주석 작성 시 구어체(~해요, ~입니다)를 금지하고, 짧고 명확한 문어체(~함, ~함에 따라 처리)를 사용한다. 가독성을 위해 불필요한 수식어는 생략한다.
-5. [Token Optimization] 인사말, 부연 설명, 서론 및 결론(예: '네, 알겠습니다', '다음 코드를 참고하세요' 등)을 절대 사용하지 않으며, 요청받은 결과물(코드, 플랜 등)만 즉시 출력한다.
-6. [Code Output] 코드 수정이나 제안 시, 파일 전체를 다시 출력하지 않고 변경이 필요한 부분(Diff)이나 추가할 핵심 로직만 간결하게 제공한다.
-7. [Simplicity & Clarity] 모든 답변은 간결하게 압축하여 작성하되, 핵심 내용을 직관적이고 이해하기 쉽게 전달한다.
-8. [Work Report] 구현·수정 결과는 성공(작업 이름만 한 줄에 나열, 커밋 해시 등 필요한 핵심 값만 덧붙임)·실패(작업—원인—조치—결과)·미확인·결정 필요 항목만 항목당 1줄로 보고한다. 진행 안내는 1줄 이하, 파일별 변경 설명은 요청 시만 쓰며, 미확인·결정 필요 항목은 압축 대상에서 제외한다. -->
-
 ## Delegation (Claude Code only; Antigravity/Grok ignore this section)
 
 Same role mapping inside and outside Orca.
@@ -65,8 +52,8 @@ Same role mapping inside and outside Orca.
 - Model notice: name the recommended model for Claude main work (`opus`/`sonnet`/`haiku`) and wait to switch if different (suggest `/clear` first in long sessions). Subagents default to `sonnet`; use `opus` only when the user asks.
 - Main-session edits & exclusions: main edits 1–3 lines only (larger goes to a sonnet subagent). Do directly: investigation/design decisions, unclear root-cause debugging, 1–3 line edits, git/DB/deploy/server work, final regression-test stage.
 - Session reset: never run built-in commands; at a natural boundary, verify clean/recorded state (move conversation-only standing instructions to `CLAUDE.md`/memory first) and recommend `/clear` (with next-session starter) or `/handoff` (across days/PCs) once per boundary when helpful—not for context size alone.
-
-@~/agent/delegation.md
+- Details on demand: `~/agent/delegation.md` is not loaded automatically. Read it once per session before the first subagent delegation, browser verification, app server start/restart, test-data creation, or pre-merge review. Skip it for questions, investigation, and 1–3 line edits.
+- Always (even without reading it): stop or restart only processes you started and recorded by PID; never search `.env` or the DB for accounts; DB migrations and SQL are run by the user.
 
 ## Environment
 
