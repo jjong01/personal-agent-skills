@@ -2,7 +2,7 @@
 # Claude Code PreToolUse 훅: Orca 세션에서 stage-runner·agy/grok 직접 실행 차단함
 # - Orca 세션 판정: ORCA_TERMINAL_HANDLE 또는 ORCA_CLI_COMMAND가 비어 있지 않음(아니면 통과)
 # - Agent 판정: subagent_type="stage-runner" 차단함
-# - Bash 판정: heredoc 본문·따옴표 내용·주석 제거 후 명령 위치(접두어 제외)의 agy/grok -p|--print|--prompt와 남은 토큰의 run-agy.sh·run-logged.sh 차단함(bash/sh/zsh -c·eval은 깊이 3까지 재귀 검사함)
+# - Bash 판정: heredoc 본문·따옴표 내용·주석 제거 후 명령 위치(접두어 제외)의 agy/grok -p|--print|--prompt와 run-agy.sh·run-logged.sh 실행 차단함(직접 실행, bash/sh/zsh 인자, source, xargs·sudo·find -exec 등 경유 포함. 읽기·검색은 통과하며 -c·eval은 깊이 3까지 재귀 검사함)
 # - 차단 시 PreToolUse deny JSON 출력 후 exit 0 반환하며, 파싱 예외 시 통과함
 
 [[ -n "${ORCA_TERMINAL_HANDLE:-}" || -n "${ORCA_CLI_COMMAND:-}" ]] || exit 0
@@ -16,14 +16,25 @@ import json, re, sys
 
 REASON = (
     "Orca 세션: stage-runner·agy/grok 직접 실행 대신 /orchestration 스킬로 "
-    "worker-start 사용(구현은 --agent antigravity, 의견 요청은 antigravity·grok "
-    "읽기 전용 작업자 병렬 시작)"
+    "worker-start 사용(구현은 --agent antigravity, 의견 요청은 antigravity "
+    "읽기 전용 작업자, grok은 사용자가 지목할 때만 추가)"
 )
 
 VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 BLOCKED_SCRIPTS = ("run-agy.sh", "run-logged.sh")
 BLOCKED_BINS = ("agy", "grok")
 SHELL_BINS = ("bash", "sh", "zsh")
+# 뒤에 오는 명령을 대신 실행하는 도구와 값을 따로 받는 옵션
+RUNNERS = {
+    "xargs": ("-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s", "--max-args", "--max-procs",
+              "--max-lines", "--max-chars", "--delimiter", "--arg-file"),
+    "sudo": ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group"),
+    "nice": ("-n", "--adjustment"),
+    "stdbuf": ("-i", "-o", "-e", "--input", "--output", "--error"),
+    "setsid": (),
+    "winpty": (),
+}
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 KEYWORDS = ("!", "{", "if", "then", "elif", "else", "do", "while", "until")
 SQ = "\x27"
 ANSI_ESC = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", SQ: SQ, "\"": "\""}
@@ -442,40 +453,83 @@ def extract_shell_c(args):
     return None
 
 
-def is_blocked_bash(text, depth=0):
-    tokens = tokenize(text)
-
-    # 정리 후 남은 토큰에 차단 대상 스크립트명이 있으면 차단함
-    for tok in tokens:
-        if tok[0] == "WORD":
-            base = tok[1].rsplit("/", 1)[-1]
-            if base in BLOCKED_SCRIPTS:
-                return True
-
-    for cmd in extract_commands(tokens):
-        idx = skip_prefixes(cmd)
-        if idx >= len(cmd):
+def extract_shell_script(args):
+    # bash/sh/zsh가 실행할 스크립트 인자를 반환함(-c와 문법 검사 -n은 제외)
+    i = 0
+    while i < len(args):
+        c = args[i][0]
+        if c == "--":
+            i += 1
+            break
+        if c in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+            i += 2
             continue
-        exe_cleaned = cmd[idx][0]
-        exe_base = exe_cleaned.rsplit("/", 1)[-1]
-        args = cmd[idx + 1:]
+        if c.startswith("--"):
+            i += 1
+            continue
+        if len(c) >= 2 and c[0] in ("-", "+"):
+            if c[0] == "-" and ("c" in c[1:] or "n" in c[1:]):
+                return None
+            i += 2 if c.endswith("o") else 1
+            continue
+        break
+    return args[i] if i < len(args) else None
 
-        if exe_base in BLOCKED_BINS:
-            for arg_cleaned, _ in args:
-                if arg_cleaned in ("-p", "--print", "--prompt") or arg_cleaned.startswith("--prompt="):
-                    return True
-        elif depth < 3 and exe_base in SHELL_BINS:
-            sub = extract_shell_c(args)
-            if sub and is_blocked_bash(sub, depth + 1):
+
+def is_blocked_script(word):
+    # 실행 위치의 단어만 받으므로 따옴표 안의 경로까지 포함한 raw로 판정함
+    return word[1].replace("\\", "/").rsplit("/", 1)[-1] in BLOCKED_SCRIPTS
+
+
+def is_blocked_cmd(cmd, depth):
+    idx = skip_prefixes(cmd)
+    if idx >= len(cmd):
+        return False
+    exe_cleaned = cmd[idx][0]
+    exe_base = exe_cleaned.rsplit("/", 1)[-1]
+    args = cmd[idx + 1:]
+
+    if is_blocked_script(cmd[idx]):
+        return True
+
+    if exe_base in BLOCKED_BINS:
+        for arg_cleaned, _ in args:
+            if arg_cleaned in ("-p", "--print", "--prompt") or arg_cleaned.startswith("--prompt="):
                 return True
-        elif depth < 3 and exe_cleaned == "eval":
-            eval_args = args[1:] if args and args[0][0] == "--" else args
-            if eval_args:
-                sub = " ".join(r for _, r in eval_args)
-                if sub and is_blocked_bash(sub, depth + 1):
-                    return True
+    elif exe_base in SHELL_BINS:
+        script = extract_shell_script(args)
+        if script and is_blocked_script(script):
+            return True
+        sub = extract_shell_c(args) if depth < 3 else None
+        if sub and is_blocked_bash(sub, depth + 1):
+            return True
+    elif exe_cleaned in ("source", "."):
+        if args and args[0][0] == "--":
+            args = args[1:]
+        return bool(args) and is_blocked_script(args[0])
+    elif exe_base in RUNNERS:
+        i = 0
+        while i < len(args) and args[i][0].startswith("-"):
+            if args[i][0] == "--":
+                i += 1
+                break
+            i += 2 if args[i][0] in RUNNERS[exe_base] else 1
+        return is_blocked_cmd(args[i:], depth)
+    elif exe_base == "find":
+        for i, (arg_cleaned, _) in enumerate(args):
+            if arg_cleaned in FIND_EXEC and is_blocked_cmd(args[i + 1:], depth):
+                return True
+    elif depth < 3 and exe_cleaned == "eval":
+        eval_args = args[1:] if args and args[0][0] == "--" else args
+        sub = " ".join(r for _, r in eval_args)
+        if sub and is_blocked_bash(sub, depth + 1):
+            return True
 
     return False
+
+
+def is_blocked_bash(text, depth=0):
+    return any(is_blocked_cmd(cmd, depth) for cmd in extract_commands(tokenize(text)))
 
 
 try:
