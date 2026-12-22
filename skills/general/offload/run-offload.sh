@@ -22,10 +22,15 @@ PY=""
 for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 [[ -z "$PY" ]] && { echo "python3(또는 python)이 필요함" >&2; exit 2; }
 
+# 폴더 목록 도구가 없는 환경에서 파일 이름을 추측하다 중단되지 않게 목록을 미리 줌(최대 400개, .env 제외)
+FILES="$(cd "$WORKDIR" && { git ls-files --cached --others --exclude-standard 2>/dev/null || find . -maxdepth 4 -type f -not -path '*/node_modules/*' -not -path '*/.git/*'; } | grep -vE '(^|/)\.env' | head -400)"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/prompt.txt" <<P
-읽기 전용 작업이다. 파일을 만들거나 고치거나 옮기거나 지우지 마. 셸 명령은 읽기 명령만 써. curl·wget·gh·git clone 같은 셸 명령으로 웹을 가져오지 말고 웹 검색·웹 페이지 읽기 도구만 써. 버전·환경 확인 명령(프로그램 --version 등)은 실행하지 말고 작업에 적힌 환경 정보를 그대로 써.
-작업 폴더: $WORKDIR${OFFLOAD_DIRS:+ (함께 읽을 폴더: $OFFLOAD_DIRS)}
+읽기 전용 작업이다. 파일을 만들거나 고치거나 옮기거나 지우지 마. 파일은 셸보다 파일 보기·목록·검색 도구로 읽어. 셸 명령은 읽기 명령만 써. 셸이 거부되면 다시 시도하지 말고 파일 보기·목록·검색 도구로 바꿔. curl·wget·gh·git clone 같은 셸 명령으로 웹을 가져오지 말고 웹 검색·웹 페이지 읽기 도구만 써. 버전·환경 확인 명령(프로그램 --version 등)은 실행하지 말고 작업에 적힌 환경 정보를 그대로 써.
+작업 폴더: $(cygpath -m "$WORKDIR" 2>/dev/null || echo "$WORKDIR")${OFFLOAD_DIRS:+ (함께 읽을 폴더: $OFFLOAD_DIRS)}
+파일 목록(최대 400개, 여기 없는 파일 이름은 추측해서 열지 마):
+$FILES
+
 작업:
 $(cat "$INSTR")
 
@@ -43,11 +48,16 @@ $(cat "$INSTR")
 P
 
 LOG="$WORK/agy.log"
-AGY_MODE=plan AGY_REPORT_MARK='=== SUMMARY ===' AGY_ADD_DIRS="${OFFLOAD_DIRS:-}" \
-  "$HOME/agent/lib/run-agy.sh" "$WORKDIR" "$MODEL" "$WORK/prompt.txt" "$LOG" >/dev/null 2>&1
+# 권한 문제로 보고 없이 끝나면 한 번만 다시 시도함
+for _try in 1 2; do
+  AGY_MODE=plan AGY_REPORT_MARK='=== SUMMARY ===' AGY_ADD_DIRS="${OFFLOAD_DIRS:-}" \
+    "$HOME/agent/lib/run-agy.sh" "$WORKDIR" "$MODEL" "$WORK/prompt.txt" "$LOG" >/dev/null 2>&1
+  grep -q 'no output produced' "$LOG" || break
+done
 
 "$PY" -I - "$LOG" "$OUT" "$MODEL" <<'PYEOF'
 import json, os, re, sys
+sys.stdout.reconfigure(encoding="utf-8")
 log, out, model = sys.argv[1:4]
 t = open(log, encoding="utf-8", errors="replace").read()
 def sec(name, nxt):
@@ -55,7 +65,7 @@ def sec(name, nxt):
     return m.group(1).strip() if m else ""
 res, summ, src = sec("RESULT", "SUMMARY"), sec("SUMMARY", "SOURCES"), sec("SOURCES", "XX")
 if not res:
-    tail = [l for l in t.splitlines() if l.startswith("AGY_")]
+    tail = [l for l in t.splitlines() if l.startswith(("AGY_DENIED:", "AGY_EXIT"))]
     print("OFFLOAD_RESULT " + json.dumps({"ok": False, "reason": "결과 형식 없음", "agy": tail[-3:]}, ensure_ascii=False))
     sys.exit(1)
 os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)

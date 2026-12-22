@@ -37,7 +37,13 @@ PY=""
 for _c in python3 python; do "$_c" -c "" >/dev/null 2>&1 && { PY="$(command -v "$_c")"; break; }; done
 [[ -z "$PY" ]] && { echo "python3(또는 python)이 필요함" >&2; exit 2; }
 
-SETTINGS="$(SELF_DIR="$SELF_DIR" "$PY" -I - "$REPO" "$GLOBAL" "$@" <<'EOF'
+# 함께 읽을 폴더도 .env 차단 대상에 넣음(Windows는 C:/ 형식으로 바꿈)
+ADD_ROOTS=""
+IFS=':' read -ra _roots <<< "${AGY_ADD_DIRS:-}"
+for d in "${_roots[@]+"${_roots[@]}"}"; do
+  [[ -n "$d" ]] && ADD_ROOTS+="$(cygpath -m "$d" 2>/dev/null || echo "$d")"$'\n'
+done
+SETTINGS="$(ADD_ROOTS="$ADD_ROOTS" SELF_DIR="$SELF_DIR" "$PY" -I - "$REPO" "$GLOBAL" "$@" <<'EOF'
 import json, os, sys
 repo, glob_path, extra = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3:]
 perm = {}
@@ -72,14 +78,50 @@ if os.environ.get("AGY_BROWSER") == "1":
     allow += [f"execute_url({u})" for u in urls]
 # 상태 변경·위험 명령 차단
 deny += [f"command({c})" for c in safety]
+# Windows의 agy는 PowerShell을 쓰고 접두어 규칙이 일치하지 않아(정확히 같거나 정규식만 일치) 정규식으로 바꿔 더함
+if os.name == "nt":
+    import re
+    esc = lambda c: re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", c)
+    # 인자에 연결·치환·리디렉션 문자($ ; & | ` 괄호 < > 줄바꿈)가 있으면 허용하지 않음
+    # 따옴표 안의 |는 검색어이므로 허용함
+    arg = r"""(\s([^;&|`$(){}<>"'\r\n]|"[^"`$\r\n]*"|'[^'\r\n]*')*)?"""
+    pipe = r"(\s*\|\s*(Select-Object|Select-String|Measure-Object|Sort-Object|Format-Table|Format-List|Out-String|findstr)" + arg + ")*"
+    read = "Get-ChildItem|gci|ls|dir|Get-Content|gc|cat|type|Get-Item|Select-String|sls|Test-Path|Resolve-Path|Get-Location|pwd|findstr|rg|grep"
+    git = "git (status|diff|log|show|grep|ls-files|blame|rev-parse|ls-tree|cat-file)"
+    allow.append(f"command(regex:(?i)^({read}|{git}){arg}{pipe}$)")
+    plain = lambda r: r.startswith("command(") and not r.startswith("command(regex:")
+    allow += [f"command(regex:^{esc(r[8:-1])}{arg}$)" for r in extra if plain(r)]
+    deny += [f"command(regex:(?i)^(.*[;&|(]\\s*)?{esc(r[8:-1])}(\\s.*)?$)" for r in deny if plain(r)]
+    # 읽기 명령이라도 파일을 쓰거나 다른 프로그램을 띄우는 옵션과 키 폴더는 차단함
+    deny.append(r"""command(regex:.*[\s"'](--ou|--ext-diff|--textconv|--op|-O|--pre[ =]).*)""")
+    deny.append(r"command(regex:(?i).*\.(ssh|aws|gnupg)\b.*)")
 # 저장소 안 .env 파일 읽기 차단(예시 파일 제외)
-for root, dirs, files in os.walk(repo):
+roots = [repo] + [os.path.realpath(d) for d in os.environ.get("ADD_ROOTS", "").split("\n") if d]
+has_env = False
+for root, dirs, files in (x for r in roots for x in os.walk(r)):
     # 깊이 제한 없이 탐색함(모노레포 하위 패키지 .env 포함). 대용량 산출물 폴더만 제외
     dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "target", "build", "dist", ".gradle", ".venv", "venv", "__pycache__", ".next", "coverage", "vendor")]
     for f in files:
         if f.startswith(".env") and not f.endswith((".example", ".template", ".sample")):
+            has_env = True
             deny.append(f"read_file({os.path.join(root, f)})")
-deny.append(r"command(regex:.*\.env(\s|$|\.(?!example|template|sample)).*)")
+            deny.append(f"read_file({os.path.join(root, f).replace(os.sep, '/')})")
+if os.name == "nt":
+    # 목록에 없는 명령은 실행 전체를 중단시키지만, 명시적으로 거부한 명령은 거절 응답만 받고 계속 진행함.
+    # plan 모드(추가 허용 없음)는 셸을 모두 거부해 파일 보기·목록·검색 도구만 쓰게 하고, 그 외에는 연결·치환 문자가 든 명령을 거부함
+    if os.environ.get("AGY_MODE") == "plan" and not extra:
+        deny.append("command(regex:(?s).*)")
+    elif not any(ch in r[8:-1] for r in extra for ch in ";&`$(){}<>"):
+        deny.append(r"command(regex:(?s).*[;&`$(){}<>\r\n].*)")
+if has_env and os.name == "nt":
+    # .env가 있는 폴더에서는 이름 없이도 내용을 읽는 검색·와일드카드·파이프 읽기를 막음(git grep은 추적 파일만 읽으므로 허용)
+    deny.append(r"command(regex:(?i)^(select-string|sls|findstr|grep|rg)\b.*)")
+    deny.append(r"command(regex:(?i)^(get-content|gc|cat|type)\b.*[*?].*)")
+    deny.append(r"command(regex:(?i).*\|\s*(select-string|findstr|get-content)\b.*)")
+# agy의 정규식은 부정 전방탐색(?!)을 지원하지 않아 규칙이 통째로 무시됨. 막을 이름을 직접 나열함
+deny.append(r"""command(regex:(?i).*\.env([^.\w].*|$))""")
+deny.append(r"command(regex:(?i).*\.env\.([^est].*|e[^x].*|s[^a].*|t[^e].*|test.*|.*\.local.*))")
+deny.append(r"command(regex:(?i).*\.(e|en|env)?[*?].*)")
 print(json.dumps({"permissions": {"allow": sorted(set(allow)), "deny": sorted(set(deny))}}, ensure_ascii=False))
 EOF
 )"

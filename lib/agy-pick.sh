@@ -7,6 +7,9 @@
 #       캐시가 없거나 30분 넘게 오래되면 한도 미확인으로 tsv 선택을 그대로 사용함.
 #       tsv의 모델이 agy models 목록에 없으면 같은 묶음에서 가까운 모델로 자동 대체함(추론 수준 → 계열 → 버전 순).
 #       목록을 조회하지 못하면 tsv 선택을 그대로 쓰고 "목록 미확인"을 근거에 표시함.
+#       한도 캐시가 없거나 오래되면 agy "/usage"로 새로 받아 저장함(AGY_QUOTA_FILE을 지정하면 받지 않음).
+#       구현-하·중은 한도가 여유로우면 한 단계 높은 용도의 모델을 고름(AGY_STEPUP=0이면 끔).
+#       여유 = 5시간 50% 이상이고, 주간 남은 %가 초기화까지 남은 시간의 비율보다 10%p 이상 많음.
 #       모든 묶음이 소진되면 "QUOTA\t<묶음별 상태>" 출력 후 종료 코드 3.
 # 환경 변수: AGY_QUOTA_FILE(기본 ~/.cache/agy-quota.tsv), AGY_MODELS_FILE(기본 이 스크립트 옆 agy-models.tsv),
 #            AGY_LIVE_FILE(시험용: agy models 대신 읽을 목록 파일)
@@ -101,11 +104,44 @@ bundle_left() {
     END { if (found) print min "\t" reset }' "$QUOTA"
 }
 
+# 캐시가 없거나 30분 넘게 오래되면 새로 받음. 형식이 맞을 때만 교체함
+refresh_quota() {
+  local out tmp
+  out="$(MSYS_NO_PATHCONV=1 agy -p "/usage" 2>/dev/null </dev/null | tr -d '\r' | awk -F'\t' 'NF >= 3 && $3 ~ /^[0-9.]+%/')"
+  [[ -n "$out" ]] || return 1
+  mkdir -p "$(dirname "$QUOTA")" && tmp="$(mktemp "$QUOTA.XXXXXX")" || return 1
+  printf '%s\n' "$out" > "$tmp" && mv -f "$tmp" "$QUOTA"
+}
+
+# Gemini 묶음의 한도가 남은 시간에 비해 여유로운지 판단함
+gemini_ample() {
+  local five week reset end left_pct
+  five="$(awk -F'\t' 'tolower($1) ~ /gemini models/ && tolower($2) ~ /five hour/ { print int($3 + 0); exit }' "$QUOTA")"
+  week="$(awk -F'\t' 'tolower($1) ~ /gemini models/ && tolower($2) ~ /weekly/ { print int($3 + 0) "\t" $4; exit }' "$QUOTA")"
+  [[ -n "$five" && -n "$week" ]] || return 1
+  reset="${week#*$'\t'}"; week="${week%%$'\t'*}"
+  [[ -n "$reset" ]] || return 1
+  end="$(date -u -d "$reset" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$reset" +%s 2>/dev/null)" || return 1
+  left_pct=$(( (end - $(date +%s)) * 100 / 604800 ))
+  (( left_pct >= 0 && five >= 50 && week >= left_pct + 10 ))
+}
+
 PRIMARY="$(lookup "$USE")"
 [[ -z "$PRIMARY" ]] && { echo "용도 없음: $USE (agy-models.tsv의 용도 열 확인)" >&2; exit 2; }
 
 AGE=""; CACHE_OK=0
-if [[ -f "$QUOTA" ]] && AGE="$(cache_age)" && (( AGE <= 1800 )); then CACHE_OK=1; fi
+if [[ -f "$QUOTA" ]] && AGE="$(cache_age)" && (( AGE <= 1800 )); then CACHE_OK=1
+elif [[ -z "${AGY_QUOTA_FILE:-}" ]] && refresh_quota; then CACHE_OK=1; fi
+
+# 한도가 여유로우면 구현 모델을 한 단계 올림
+UP=""
+if (( CACHE_OK )) && [[ "${AGY_STEPUP:-1}" != 0 ]]; then
+  case "$USE" in 구현-하) UP="구현-중" ;; 구현-중) UP="구현-상" ;; esac
+  if [[ -n "$UP" ]] && gemini_ample; then
+    UPROW="$(lookup "$UP")"
+    case "$UPROW" in -*|"") ;; *) PRIMARY="$UPROW"; USE="$USE·여유→$UP 모델" ;; esac
+  fi
+fi
 
 
 # 후보 순서: 용도 모델 → 대체-1 → 대체-2 → ... (tsv에 있는 대체-N 전부)
