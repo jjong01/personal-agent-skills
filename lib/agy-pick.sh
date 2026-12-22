@@ -5,8 +5,11 @@
 # 규칙: 묶음 남은 양(5시간·주간 중 작은 값) 5% 미만=소진, 20% 미만=부족 표시.
 #       소진이면 대체-1, 대체-2... 순서로 소진되지 않은 묶음의 모델을 고름(순서는 tsv에서 정함).
 #       캐시가 없거나 30분 넘게 오래되면 한도 미확인으로 tsv 선택을 그대로 사용함.
+#       tsv의 모델이 agy models 목록에 없으면 같은 묶음에서 가까운 모델로 자동 대체함(추론 수준 → 계열 → 버전 순).
+#       목록을 조회하지 못하면 tsv 선택을 그대로 쓰고 "목록 미확인"을 근거에 표시함.
 #       모든 묶음이 소진되면 "QUOTA\t<묶음별 상태>" 출력 후 종료 코드 3.
-# 환경 변수: AGY_QUOTA_FILE(기본 ~/.cache/agy-quota.tsv), AGY_MODELS_FILE(기본 이 스크립트 옆 agy-models.tsv)
+# 환경 변수: AGY_QUOTA_FILE(기본 ~/.cache/agy-quota.tsv), AGY_MODELS_FILE(기본 이 스크립트 옆 agy-models.tsv),
+#            AGY_LIVE_FILE(시험용: agy models 대신 읽을 목록 파일)
 # 종료 코드: 0 정상, 2 인자·파일 오류, 3 전체 소진
 # 위치: 저장소 lib/, 설치 후 ~/agent/lib/agy-pick.sh 로 호출함
 set -uo pipefail
@@ -18,16 +21,70 @@ MODELS="${AGY_MODELS_FILE:-$SELF_DIR/agy-models.tsv}"
 QUOTA="${AGY_QUOTA_FILE:-$HOME/.cache/agy-quota.tsv}"
 [[ -f "$MODELS" ]] || { echo "모델 목록 없음: $MODELS" >&2; exit 2; }
 
-# 용도에 해당하는 첫 모델 id와 묶음을 반환(없으면 빈 값)
-lookup() {
+# 지금 사용 가능한 모델 id 목록(줄 단위). 조회 실패 시 빈 값
+if [[ -n "${AGY_LIVE_FILE:-}" ]]; then LIVE="$(cat "$AGY_LIVE_FILE" 2>/dev/null)"
+else LIVE="$(agy models 2>/dev/null </dev/null)"; fi
+LIVE="$(printf '%s\n' "$LIVE" | tr -d '\r' | awk '$1 ~ /^(gemini|claude|gpt)-[a-z0-9._-]+$/ { print $1 }')"
+
+# tsv에서 용도에 해당하는 첫 모델 id와 묶음을 반환(없으면 빈 값)
+lookup_tsv() {
   # macOS awk는 한글 문자열 ==·split 비교가 부정확해 index()로 바이트 단위 일치를 확인함
   awk -F'\t' -v u="$1" '$1 !~ /^#/ && $1 != "id" && index("," $2 ",", "," u ",") { print $1 "\t" $3; exit }' "$MODELS"
+}
+
+# 사용 불가한 모델 id($1)·묶음($2)을 대신할 모델 id를 목록에서 고름(없으면 빈 값)
+substitute() {
+  printf '%s\n' "$LIVE" | awk -F'\t' -v want="$1" -v b="$2" '
+    function level(id) {
+      if (id ~ /-low$/) return 1
+      if (id ~ /-medium$/) return 2
+      if (id ~ /-high$/) return 3
+      if (id ~ /-xhigh$/) return 4
+      return 0 }
+    function family(id) {
+      sub(/-(low|medium|high|xhigh)$/, "", id); gsub(/-[0-9][0-9.]*/, "", id); return id }
+    function version(id,  n, i, p, v, k) {
+      n = split(id, p, "-"); v = 0; k = 1000
+      for (i = 1; i <= n; i++) if (p[i] ~ /^[0-9][0-9.]*$/) { v += p[i] * k; k /= 100 }
+      return v }
+    function bundle(id) {
+      if (id ~ /argon/) return "argon"
+      return (id ~ /^gemini-/) ? "gemini" : "claude-gpt" }
+    NR == FNR {
+      if ($1 ~ /^#/ || $1 == "id") next
+      if (index("," $2 ",", ",사용안함,")) { banned[$1] = 1; next }
+      f = family($1); r = 50
+      for (i = 1; i <= 9; i++) if (index("," $2 ",", ",대체-" i ",")) { r = i; break }
+      if (!(f in rank) || r < rank[f]) rank[f] = r
+      next }
+    $1 != "" {
+      id = $1
+      if ((id in banned) || bundle(id) != b) next
+      if ((id ~ /orchestrator/) != (want ~ /orchestrator/)) next
+      d = level(id) - level(want); if (d < 0) d = -d
+      f = family(id); r = (f == family(want)) ? 0 : ((f in rank) ? rank[f] : 90)
+      score = d * 100 + r; v = version(id)
+      if (best == "" || score < bs || (score == bs && v > bv)) { best = id; bs = score; bv = v } }
+    END { if (best != "") print best }' "$MODELS" -
+}
+
+# 용도의 모델을 "id\t묶음\t대체 표시"로 반환. 사용할 수 있는 모델이 없으면 id를 "-"로 둠
+lookup() {
+  local row id bundle alt
+  row="$(lookup_tsv "$1")"
+  [[ -z "$row" ]] && return 0
+  id="${row%%$'\t'*}"; bundle="${row#*$'\t'}"
+  if [[ -z "$LIVE" ]]; then printf '%s\t%s\t%s\n' "$id" "$bundle" "·목록 미확인"; return 0; fi
+  if printf '%s\n' "$LIVE" | grep -qxF -- "$id"; then printf '%s\t%s\t\n' "$id" "$bundle"; return 0; fi
+  alt="$(substitute "$id" "$bundle")"
+  printf '%s\t%s\t%s\n' "${alt:--}" "$bundle" "·$id 없음→자동 대체"
 }
 
 # 캐시 최종 수정 후 경과 초(macOS: stat -f, Linux/Git Bash: stat -c)
 cache_age() {
   local m
-  m="$(stat -f %m "$QUOTA" 2>/dev/null || stat -c %Y "$QUOTA" 2>/dev/null)" || return 1
+  # GNU stat의 -f는 다른 뜻이라 엉뚱한 값을 출력하므로 -c를 먼저 시도함
+  m="$(stat -c %Y "$QUOTA" 2>/dev/null || stat -f %m "$QUOTA" 2>/dev/null)" || return 1
   echo $(( $(date +%s) - m ))
 }
 
@@ -50,10 +107,6 @@ PRIMARY="$(lookup "$USE")"
 AGE=""; CACHE_OK=0
 if [[ -f "$QUOTA" ]] && AGE="$(cache_age)" && (( AGE <= 1800 )); then CACHE_OK=1; fi
 
-if (( ! CACHE_OK )); then
-  printf '%s\t%s\n' "${PRIMARY%%$'\t'*}" "${USE}·${PRIMARY#*$'\t'}·한도 미확인(캐시 없음 또는 30분 초과)"
-  exit 0
-fi
 
 # 후보 순서: 용도 모델 → 대체-1 → 대체-2 → ... (tsv에 있는 대체-N 전부)
 CANDS="$PRIMARY"
@@ -67,8 +120,17 @@ for n in 1 2 3 4 5 6 7 8 9; do
 done
 
 STATUS=""; FIRST=1; TRIED=" "
-while IFS=$'\t' read -r id bundle; do
+while IFS=$'\t' read -r id bundle swap; do
   [[ -z "$id" ]] && continue
+  # 묶음에 쓸 수 있는 모델이 없으면 다음 후보로 넘어감
+  if [[ "$id" == "-" ]]; then
+    case "$STATUS" in *"$bundle 사용 가능 모델 없음"*) ;; *) STATUS="$STATUS$bundle 사용 가능 모델 없음 " ;; esac
+    FIRST=0; continue
+  fi
+  if (( ! CACHE_OK )); then
+    printf '%s\t%s\n' "$id" "${USE}·${STATUS}$bundle·한도 미확인(캐시 없음 또는 30분 초과)$swap"
+    exit 0
+  fi
   case "$TRIED" in *" $bundle "*) continue ;; esac
   TRIED="$TRIED$bundle "
   info="$(bundle_left "$bundle")"
@@ -82,7 +144,8 @@ while IFS=$'\t' read -r id bundle; do
   fi
   # 구현-상 1순위 묶음이 부족(20% 미만)이면 구현-중으로 내려감
   if (( FIRST )) && [[ -n "$STEPDOWN" && "$state" == "low" ]]; then
-    STATUS="$STATUS$bundle ${left}% 부족 "; FIRST=0; continue
+    # 구현-중이 같은 묶음이어도 건너뛰지 않도록 시도 기록을 지움
+    STATUS="$STATUS$bundle ${left}% 부족 "; FIRST=0; TRIED=" "; continue
   fi
   if [[ "$state" == "exhausted" ]]; then
     STATUS="$STATUS$bundle ${left}%(초기화 $reset) "; FIRST=0
@@ -92,9 +155,9 @@ while IFS=$'\t' read -r id bundle; do
   elif [[ "$state" == "low" ]]; then note="$bundle 남은 ${left}% 부족"
   else note="$bundle 남은 ${left}%"; fi
   if (( FIRST )); then
-    printf '%s\t%s\n' "$id" "${USE}·$note"
+    printf '%s\t%s\n' "$id" "${USE}·$note$swap"
   else
-    printf '%s\t%s\n' "$id" "${USE}·${STATUS}소진→대체·$note"
+    printf '%s\t%s\n' "$id" "${USE}·${STATUS}소진→대체·$note$swap"
   fi
   exit 0
 done <<< "$CANDS"

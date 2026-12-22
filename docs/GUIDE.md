@@ -4,14 +4,14 @@ Claude Code와 Antigravity(agy)를 연계한 개인 에이전트 작업 환경�
 
 ## 1. 구성 개요
 
-역할은 작업 종류로 한 번만 정의해 Orca 안팎에서 동일하게 적용하며, 실행 경로만 환경별로 다름(Orca 세션: `orchestration` 스킬 `worker-start`, Orca 밖: `stage-runner`·`agy -p`·`grok -p`).
+역할은 작업 종류로 한 번만 정의해 Orca 안팎에서 동일하게 적용하며, 실행 경로만 환경별로 다름(Orca 세션: `orchestration` 스킬 `worker-start`, Orca 밖: `stage-runner`·`agy -p`). Grok은 사용자가 지목할 때 외에는 하위 작업자로 쓰지 않음.
 
 | 작업 종류 | 담당 | 비고 |
 |---|---|---|
 | 계획·판단·질문·diff/시험 로그 검토·체크리스트·커밋 | Claude 메인 (Opus) | 사용자 질의응답 및 최종 승인 |
 | 확정 명세 구현·시험 수정·조사(`/offload`)·이미지 | agy | Orca: `worker-start --agent antigravity`, 밖: `stage-runner`(Sonnet) 경유 `run-agy.sh` |
 | 브라우저 확인 (앱 서버 실행·재실행 포함) | 구현과 별도의 agy 작업자 | 화면 변경 계획 마지막 구현 커밋 후 1회 기본 실행(Playwright 일괄) |
-| 병합 직전 교차 리뷰·의견 요청 | Grok (읽기 전용) | 교차 리뷰는 사용자 요청 시에만(`grok-review.sh`, 자동 실행 안 함); 의견 요청은 agy 기본·지목 시만 Grok 병렬 |
+| 의견 요청·병합 전 리뷰 | agy (읽기 전용) / Claude 백그라운드 서브에이전트 (Sonnet) | 의견 요청은 agy, 병합 전 리뷰는 `/code-review`; Grok은 사용자 지목 시에만 |
 | 비제품 다단계 작업 (문서·리뷰·스크립트·설정·agy 대기) | Claude 백그라운드 서브에이전트 (Sonnet) | 메인 대화 유지; 모든 agy 한도 소진 시 코드 작업도 담당 |
 
 - **세션 원칙**: 메인 세션 맥락에 대량 코드·빌드 로그·웹 문서·이미지를 넣지 않음. 긴 대화는 160k 자동 요약(`autoCompactWindow`), 기능 전환 시 `/clear`.
@@ -103,6 +103,7 @@ run-offload.sh 호출 → agy plan 모드로 웹 검색/문서 독해 (읽기 �
 - **용도 체계**: `구현-하|중|상`, `점검`(준비도), `브라우저`, `조사-기본|비교|분석|넓음`(offload), `이미지-기본|상`, `대체-1|2|3`(한도 소진 시 순서: Gemini 공용 → Argon → Claude·GPT), `평가중`, `조건부후보`, `사용안함`. 한 모델이 여러 용도면 쉼표로 적고, `묶음` 열(gemini/argon/claude-gpt)이 한도 묶음을 정한다.
 - **실행**: `agy-pick.sh 구현-중` → `<모델>\t<근거>` 1줄. 근거에 용도·묶음·남은 %가 담기며 보고에 그대로 적는다.
 - **한도 판단**: `~/.cache/agy-quota.tsv`(상태줄 5분 캐시, 환경 변수 `AGY_QUOTA_FILE`로 변경 가능)에서 묶음별 5시간·주간 중 작은 값을 쓴다. 5% 미만 소진 → 대체 순서의 다음 묶음 모델, 20% 미만 `부족` 표시. 캐시가 없거나 30분 초과, 또는 묶음 행이 없으면(Argon 등) 한도 미확인으로 tsv 선택을 그대로 쓴다.
+- **사용 불가 모델 자동 대체**: 실행할 때마다 `agy models` 목록을 확인해, tsv에 적힌 모델이 없으면 같은 한도 묶음에서 추론 수준이 가까운 모델을 고름(수준 → 같은 계열 → `대체-N` 계열 → 평가된 계열 → 신규 계열, 같은 조건이면 높은 버전). 근거에 `<원래 모델> 없음→자동 대체`가 표시됨. 목록 조회 실패 시 tsv 선택을 그대로 쓰고 `목록 미확인`을 표시함. tsv의 `사용안함` 모델은 고르지 않음.
 - **전체 소진**: `QUOTA` 출력과 종료 코드 3 → 즉시 중단 후 초기화 시각 안내(대기 또는 사용자 승인 시 Claude 직접 구현).
 - **매핑 변경·평가**: tsv 용도 열 한 줄 수정. `~/agent/notes/agy-model-log.md`에 같은 용도 통과 기록 3건 이상이면 교체 제안.
 - 현재 tsv 기준 예시(변경될 수 있음): 구현-하 `gemini-4-hydrogen-medium`, 구현-중 `gemini-4-hydrogen-high`, 구현-상 `gemini-4-hydrogen-xhigh`, 점검 `gemini-4-hydrogen-high`, 브라우저 `gemini-4-hydrogen-medium`.

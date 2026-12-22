@@ -31,28 +31,29 @@ All responses must be in Korean (except for development terminology).
 
 ## Delegation (Claude Code only; Antigravity/Grok ignore this section)
 
-Same role mapping inside and outside Orca.
+Same role mapping inside and outside Orca; only the execution path differs.
 
 | Work type | Owner |
 |---|---|
 | Planning, decisions, user questions, diff/test log review, checklist, commits | Claude main |
-| Finalized-spec implementation, test fixes, research, reading-heavy work | Background sonnet subagent |
-| Browser verification (including app server start/restart) | Separate background sonnet subagent (not the implementer) |
-| Opinion requests, reviews | Background sonnet subagent (read-only); pre-merge review via `/code-review` |
+| Finalized-spec implementation, test fixes, research (`/offload`), images | agy |
+| Browser verification (including app server start/restart) | Separate agy worker (not the implementer) |
+| Opinion requests, pre-merge review | Opinions: agy (read-only); review: `/code-review` in a background sonnet subagent |
 
-- No agy/Grok workers: do not use agy (Antigravity) or Grok as sub-workers in any form (`/delegate`, `/offload`, `stage-runner`, `agy -p`, `grok -p`, `grok-review.sh`, Orca `worker-start --agent antigravity`/`grok`, or tools that call them such as AI chat simulators). Keep their logins as they are; never log them out or switch their accounts. Use only the Claude accounts already signed in.
-- Execution path: Agent tool with `model: sonnet` (`general-purpose`), `run_in_background: true`, and a spec file or self-contained prompt (goal, files, constraints, report format). Use `isolation: worktree` for parallel code work. Subagents never commit/push, never read `.env`, never run DB migrations/SQL, and return policy questions instead of guessing.
-- Implementation delegation: run finalized plan-doc stages, clear ad-hoc specs (2+ files; decide design questions first), and many known-cause mechanical fixes in a background sonnet subagent without asking, reading only its report. On questions, ask the user and resume the subagent with answers; on report, review diffs/tests, update checklist, summarize, and get approval before committing.
+- No Grok workers: never use Grok as a sub-worker (`grok -p`, `grok-review.sh`, Orca `worker-start --agent grok`) unless the user names Grok for that task. Keep the Grok and agy logins as they are; never log out or switch accounts.
+- Execution path: Orca session (`ORCA_TERMINAL_HANDLE` or `ORCA_CLI_COMMAND` set, or Orca chat) → `orchestration` skill `worker-start --agent antigravity`; outside Orca → `stage-runner` (agy), `agy -p`. PreToolUse hook (`orca-guard.sh`) blocks direct `stage-runner` and `agy -p` runs in Orca; `install.sh` global settings apply safety limits (git state changes, `rm -rf`, DB/ssh, `.env` reads) to both paths.
+- agy model: never hardcode a model ID in rules, prompts, or scripts. Run `~/agent/lib/agy-pick.sh <use>` right before each run; it checks the live `agy models` list and replaces an unavailable model with a similar one. State the substitution in the report.
+- Implementation delegation: run finalized plan-doc stages, clear ad-hoc specs (2+ files; decide design questions first), and many known-cause mechanical fixes (`/delegate`) without asking via the execution path, reading only the report (`worker_done` / `STAGE REPORT`). On `QUESTIONS`, ask the user and rerun with answers; on report, review diffs/tests, update checklist, record agy usage, summarize, and get approval before committing.
 - Plan doc sync before commit: if a plan doc exists, verify implemented items are checked off with date before every commit (including main edits, screen-check fixes, and unplanned changes) and include the update in the commit.
-- Browser verification: for plans with UI changes, run one browser verification in a separate sonnet subagent by default after committing the last implementation stage, limited to browser-only checks (layout, height jump, loading/empty states, modal placement); verify logic/data via API/unit tests. Skip when no UI changes. Provide a manual check table for other items; Claude main never uses browser tools.
-- Reading-heavy non-dev work (web research, comparing sources, summarizing long docs/many files, translation, cleanup plans): use a background sonnet subagent (read-only, summary only); small tasks and system changes stay with Claude main.
-- Background subagent scope: also use for other multi-step non-product work (docs, plans, reviews, scripts, config); 1–2 command tasks, destructive confirmations, and commits/pushes stay in main, and main never edits files concurrently with a running subagent.
+- Browser verification: for plans with UI changes, run one agy browser verification by default after committing the last implementation stage, limited to browser-only checks (layout, height jump, loading/empty states, modal placement); verify logic/data via API/unit tests. Skip when no UI changes. Provide a manual check table for other items; Claude main never uses browser tools.
+- Reading-heavy non-dev work (web research, comparing sources, summarizing long docs/many files, translation, cleanup plans): use `/offload` without asking when `agy` is installed; small tasks and system changes stay with Claude.
+- Background subagent (sonnet): use for other multi-step non-product work (docs, plans, reviews, scripts, config, waiting on agy) or code when all agy quotas are exhausted; 1–2 command tasks, destructive confirmations, and commits/pushes stay in main (subagent never commits/pushes, reads `.env`, or runs DB migrations/SQL, returns policy questions, and never edits files concurrently with main).
 - Pre-merge review: before feature → integration (`develop`) merge, or before integration → release (`main`) merge when work was committed directly on it, run `/code-review low` (plus `/security-review` if auth, login, session, permission, role, payment, token, password, personal data, or file upload changed) in a background subagent (summary only). Report findings before merging and let the user decide fixes. Run `/simplify` only by suggestion.
 - Parallel requests: run up to 3 concurrent subagents only for non-overlapping files/areas (`isolation: worktree` for code); overlapping files or 1–3 line changes run sequentially in one agent.
-- Model notice: name the recommended model for Claude main work (`opus`/`sonnet`/`haiku`) and wait to switch if different (suggest `/clear` first in long sessions). Subagents default to `sonnet`; use `opus` only when the user asks.
-- Main-session edits & exclusions: main edits 1–3 lines only (larger goes to a sonnet subagent). Do directly: investigation/design decisions, unclear root-cause debugging, 1–3 line edits, git/DB/deploy/server work, final regression-test stage.
+- Model & quota notice: for agy-delegated work, do not recommend a Claude model—state agy quota in one line from `~/.cache/agy-quota.tsv` (Gemini 5h/weekly remaining) before starting and relay model/quota change from the report. For Claude-only work, name the recommended model (`opus`/`sonnet`/`haiku`) and wait to switch if different (suggest `/clear` first in long sessions).
+- Main-session edits & exclusions: main edits 1–3 lines only (larger goes to agy). Do directly: investigation/design decisions, unclear root-cause debugging, 1–3 line edits, git/DB/deploy/server work, final regression-test stage.
 - Session reset: never run built-in commands; at a natural boundary, verify clean/recorded state (move conversation-only standing instructions to `CLAUDE.md`/memory first) and recommend `/clear` (with next-session starter) or `/handoff` (across days/PCs) once per boundary when helpful—not for context size alone.
-- Details on demand: `~/agent/delegation.md` is not loaded automatically. Read it once per session before the first subagent delegation, browser verification, app server start/restart, test-data creation, or pre-merge review. Skip it for questions, investigation, and 1–3 line edits.
+- Details on demand: `~/agent/delegation.md` is not loaded automatically. Read it once per session before the first delegation (agy or subagent), browser verification, app server start/restart, test-data creation, or pre-merge review. Skip it for questions, investigation, and 1–3 line edits.
 - Always (even without reading it): stop or restart only processes you started and recorded by PID; never search `.env` or the DB for accounts; DB migrations and SQL are run by the user.
 
 ## Environment
